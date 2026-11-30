@@ -123,7 +123,7 @@ export function montarCelulas(c: ClientePericia, r: RevisionalPericia, consultor
     F15: texto(contratante.telefone1), B16: texto(contratante.estado_civil), F16: texto(contratante.telefone2),
     B19: texto(get('logradouro')) || endereco.rua, B20: texto(get('numero')) || endereco.numero, E20: texto(get('complemento')) || endereco.complemento,
     B21: texto(get('bairro')) || texto(cep.bairro), F21: texto(c.cep) || texto(cd.cliente_cep),
-    B22: texto(c.cidade) || texto(cep.cidade), F22: texto(c.estado) || texto(cep.uf), B25: 'X', E25: '', G25: texto(get('prazo_servico')),
+    B22: texto(c.cidade) || texto(cep.cidade), F22: texto(c.estado) || texto(cep.uf) || ufDoEndereco(texto(c.endereco) || texto(cd.cliente_endereco)), B25: 'X', E25: '', G25: texto(get('prazo_servico')),
     B26: proposta, B30: numero(d.valor_financiado), F30: texto(d.banco) || texto(cd.banco), B31: numero(d.prazo), B32: atual,
     B33: numero(d.pagas), B34: numero(d.atrasadas),
     F33: r.tipo === 'emprestimo' ? (modalidade.startsWith('consignado') ? 'Empréstimo Consignado' : 'Empréstimo Pessoal') : (r.tipo === 'imovel' ? 'Financiamento Imobiliário' : 'Financiamento Veiculo'),
@@ -182,6 +182,9 @@ function formaPagamento(s: string) {
   return out;
 }
 
+const UFS = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
+function ufDoEndereco(s: string) { const m = s.match(/[\s,/-]([A-Z]{2})\s*$/); return m && UFS.has(m[1]) ? m[1] : ''; }
+
 /** Separa "RUA X, 123 - BAIRRO CIDADE - UF" em rua, número e complemento (bairro/cidade/UF vêm do CEP). */
 function separarEndereco(bruto: string, cep: Registro) {
   const out = { rua: '', numero: '', complemento: '' };
@@ -191,7 +194,8 @@ function separarEndereco(bruto: string, cep: Registro) {
     out.rua = texto(cep.logradouro) || m[1].replace(/[,\s-]+$/, '').trim();
     out.numero = m[2].toUpperCase();
     const resto = m[3].replace(/^[\s,–-]+/, '');
-    const comp = resto.match(/^((?:AP(?:TO)?|APARTAMENTO|BL(?:OCO)?|CASA|CS|LOTE|LT|QD|QUADRA|SALA|FUNDOS|COND)\b[^,–-]{0,40})/i);
+    // Só pares "tipo + número" (AP 12, BL 4, CASA A, QD 3 LT 5) — o resto costuma ser bairro/cidade.
+    const comp = resto.match(/^((?:(?:AP(?:TO)?|APARTAMENTO|BL(?:OCO)?|CASA|CS|LOTE|LT|QD|QUADRA|SALA|FUNDOS)\.?\s*(?:\d{1,5}[A-Z]?|[A-Z]\b)?\s*){1,4})/i);
     if (comp) out.complemento = comp[1].trim();
   } else out.rua = texto(cep.logradouro) || bruto;
   return out;
