@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { usePermissao } from "../../hooks/usePermissao";
 import { useWorkspace } from "../../hooks/useWorkspace";
+import { temPericia } from "../../lib/pericia/model";
 import { ehRevisional, verticalDoWorkspace, vocabularioDoWorkspace, SISTEMA_DO_NICHO } from "../../lib/vertical-workspace";
 import Icone from "../../components/a2/Icone";
 
@@ -53,6 +54,7 @@ export default function CRMModuloLayout({ children }: { children: React.ReactNod
   const voc = vocabularioDoWorkspace(wsId); // nomes do ramo (Vendas, Contratos, Pedidos...)
 
   const itensTodos: Item[] = [
+    ...((isSuperAdmin || temPericia(wsId)) ? [{ path: "/crm/pericia", icon: "documento", label: "PRÉ-VENDA" }] : []),
     ...((isSuperAdmin || isDono || permissoes.dashboard)
       ? [{ path: "/crm/dashboard", icon: "grafico", label: `Dashboard de ${voc.itens}` }]
       : []),
@@ -67,7 +69,7 @@ export default function CRMModuloLayout({ children }: { children: React.ReactNod
       : []),
   ];
   // Workspace revisional: nada de vendas aqui, só a lista de contatos.
-  const itens = revisional ? itensTodos.filter((i) => i.path === "/crm/contatos") : itensTodos;
+  const itens = revisional ? itensTodos.filter((i) => i.path === "/crm/contatos" || i.path === "/crm/pericia") : itensTodos;
 
   const ativo = (path: string) => pathname === path;
 

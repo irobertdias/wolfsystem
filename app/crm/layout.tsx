@@ -6,6 +6,7 @@ import { supabase } from "../lib/supabase";
 import { usePermissao } from "../hooks/usePermissao";
 import { useModulos } from "../hooks/useModulos";
 import { useWorkspace } from "../hooks/useWorkspace";
+import { temPericia } from "../lib/pericia/model";
 import { ehRevisional, verticalDoWorkspace, vocabularioDoWorkspace, SISTEMA_DO_NICHO } from "../lib/vertical-workspace";
 import { ROTULO, iconeNicho } from "../lib/arte-nicho";
 import AuthGuard from "../components/AuthGuard";
@@ -252,6 +253,7 @@ export default function CRMLayout({ children }: { children: React.ReactNode }) {
   });
 
   const launchers = [
+    ...((isSuperAdmin || temPericia(wsAberto)) ? [{ path: "/crm/pericia", label: "PRÉ-VENDA", icon: "📋", visivel: true }] : []),
     ...(isSuperAdmin ? [{ path: "/crm/clientes", label: "Clientes", icon: "👥", visivel: true }, { path: "/crm/orcamentos", label: "Orçamentos", icon: "💼", visivel: true }] : []),
     ...(crmNicho
       ? [
