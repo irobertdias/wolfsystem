@@ -1,15 +1,18 @@
 import type { NextRequest } from 'next/server';
 import { autenticarWorkspace, exigirPermissao, supabaseServer, type AcessoWolf } from '../_auth';
-import { temPericia, idCrm, podeLerFicha, vendedorDaFicha, montarCelulas, situacaoContrato, objeto, valorManual, type RevisionalPericia, type ClientePericia, type UsuarioPericia, type ContratoPericia, type FichaPericia } from '../../lib/pericia/model';
+import { temPericia, idCrm, podeLerFicha, vendedorDaFicha, montarCelulas, situacaoContrato, objeto, valorManual, type RevisionalPericia, type ClientePericia, type UsuarioPericia, type ContratoPericia, type FichaPericia, type ValorCelula } from '../../lib/pericia/model';
+import { celulasContrato } from '../../lib/pericia/contrato';
+import { dadosDoContrato } from './_contrato';
 
 export const SEM_CACHE = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Authorization, Cookie', 'X-Content-Type-Options': 'nosniff' };
 const erro = (message: string, statusCode: number) => Object.assign(new Error(message), { statusCode });
-const COLUNAS_REV = 'id,workspace_id,status,numero,tipo,cliente_nome,consultor_nome,consultor_email,respondida_em,dados,resultado';
+const COLUNAS_REV = 'id,workspace_id,status,numero,tipo,cliente_nome,cliente_documento,cliente_telefone,consultor_nome,consultor_email,respondida_em,dados,resultado';
+const COLUNAS_CONTRATO = 'id,proposta_id,status,created_at,concluida_em,nome_signatario,email_signatario,numero';
 const COLUNAS_CRM = 'id,workspace_id,vendedor,nome,cpf,rg,email,data_nascimento,telefone1,telefone2,endereco,cep,cidade,estado,forma_pagamento,dados_customizados,updated_at';
 
 export async function acessoPericia(request: NextRequest) {
   const acesso = await autenticarWorkspace(request, request.nextUrl.searchParams.get('workspace') || '');
-  if (!temPericia(acesso.workspaceId)) throw erro('PRÉ-VENDA não está disponível neste workspace.', 403);
+  if (!temPericia(acesso.workspaceId)) throw erro('Pré-Venda não está disponível neste workspace.', 403);
   exigirPermissao(acesso, 'crm_acessar', 'vendas_proprio', 'proposta_criar', 'revisional_acessar');
   return acesso;
 }
@@ -25,7 +28,7 @@ async function usuarios(workspace: string): Promise<UsuarioPericia[]> {
   return lista;
 }
 
-type Contexto = { revisional: RevisionalPericia; cliente: ClientePericia; vendedor: string; contrato?: ContratoPericia };
+type Contexto = { revisional: RevisionalPericia; cliente: ClientePericia; vendedor: string; contrato?: ContratoPericia; dadosContrato?: Record<string, ValorCelula>; consultaContratoPendente?: boolean };
 function visivel(acesso: AcessoWolf, c: ClientePericia, r: RevisionalPericia, roster: UsuarioPericia[]) {
   // Team/global sales permissions do not unlock another seller's expert report.
   return podeLerFicha(acesso.email, acesso.isDono || acesso.isSuperAdmin, c, r, roster);
@@ -43,16 +46,19 @@ export async function buscarFicha(acesso: AcessoWolf, id: string): Promise<Conte
   if (erroCrm) throw erro('Não foi possível consultar o cadastro.', 502);
   const c = cliente as ClientePericia | null;
   if (!c || !visivel(acesso, c, r, roster)) throw erro('Ficha não encontrada.', 404);
-  const { data: contratos, error: erroContrato } = await supabaseServer.from('assinatura_wolf_sessoes').select('id,proposta_id,status,created_at,concluida_em').eq('workspace_id', acesso.workspaceId).eq('proposta_id', c.id).order('created_at', { ascending: false }).limit(1);
+  const { data: contratos, error: erroContrato } = await supabaseServer.from('assinatura_wolf_sessoes').select(COLUNAS_CONTRATO).eq('workspace_id', acesso.workspaceId).eq('proposta_id', c.id).order('created_at', { ascending: false }).limit(1);
   if (erroContrato) throw erro('Não foi possível consultar a situação do contrato.', 502);
-  return { revisional: r, cliente: c, vendedor: vendedorDaFicha(c, r, roster)?.nome || c.vendedor || r.consultor_nome, contrato: contratos?.[0] as ContratoPericia | undefined };
+  const contrato = contratos?.[0] as ContratoPericia | undefined;
+  const { celulas, pendente } = await dadosDoContrato(c, r, contrato);
+  return { revisional: r, cliente: c, vendedor: vendedorDaFicha(c, r, roster)?.nome || c.vendedor || r.consultor_nome, contrato, dadosContrato: celulas, consultaContratoPendente: pendente };
 }
 
 export function resumo(ctx: Contexto): FichaPericia {
   return { id: ctx.revisional.id, clienteId: ctx.cliente.id, cliente: ctx.cliente.nome, numero: ctx.revisional.numero,
     vendedor: ctx.vendedor, aceitaEm: ctx.revisional.respondida_em,
     contrato: situacaoContrato(ctx.contrato, objeto(ctx.revisional.dados).contrato_gerado),
-    camposPendentes: montarCelulas(ctx.cliente, ctx.revisional, ctx.vendedor).pendentes };
+    consultaContratoPendente: ctx.consultaContratoPendente ?? ctx.contrato?.status === 'concluida',
+    camposPendentes: montarCelulas(ctx.cliente, ctx.revisional, ctx.vendedor, ctx.dadosContrato).pendentes };
 }
 
 export async function complementarFicha(acesso: AcessoWolf, id: string, entrada: unknown) {
@@ -107,12 +113,15 @@ export async function listarFichas(acesso: AcessoWolf): Promise<FichaPericia[]> 
     const grupo = contexts.slice(offset, offset + 100);
     const ultimos = new Map<number, ContratoPericia>();
     for (let pagina = 0; ; pagina += 500) {
-      const { data, error } = await supabaseServer.from('assinatura_wolf_sessoes').select('id,proposta_id,status,created_at,concluida_em').eq('workspace_id', acesso.workspaceId).in('proposta_id', grupo.map(c => c.cliente.id)).order('created_at', { ascending: false }).order('id').range(pagina, pagina + 499);
+      const { data, error } = await supabaseServer.from('assinatura_wolf_sessoes').select(COLUNAS_CONTRATO).eq('workspace_id', acesso.workspaceId).in('proposta_id', grupo.map(c => c.cliente.id)).order('created_at', { ascending: false }).order('id').range(pagina, pagina + 499);
       if (error) throw erro('Não foi possível consultar os contratos.', 502);
       for (const contrato of (data || []) as ContratoPericia[]) if (!ultimos.has(Number(contrato.proposta_id))) ultimos.set(Number(contrato.proposta_id), contrato);
       if (!data || data.length < 500) break;
     }
-    for (const ctx of grupo) ctx.contrato = ultimos.get(ctx.cliente.id);
+    for (const ctx of grupo) {
+      ctx.contrato = ultimos.get(ctx.cliente.id);
+      if (ctx.contrato) ctx.dadosContrato = celulasContrato(ctx.cliente, ctx.revisional, ctx.contrato, {});
+    }
   }
   return contexts.map(resumo);
 }

@@ -4,14 +4,15 @@ export type Registro = Record<string, unknown>;
 export type UsuarioPericia = { email: string; nome: string };
 export type RevisionalPericia = {
   id: string; workspace_id: string; status: string; numero: string; tipo: string;
-  cliente_nome: string; consultor_nome: string; consultor_email: string;
+  cliente_nome: string; cliente_documento?: string; cliente_telefone?: string; consultor_nome: string; consultor_email: string;
   respondida_em: string | null; dados: Registro; resultado: Registro;
 };
 export type ClientePericia = Registro & { id: number; workspace_id: string; vendedor: string; nome: string; dados_customizados?: Registro };
-export type ContratoPericia = { id: string; proposta_id: number; status: string; created_at: string; concluida_em: string | null };
+export type ContratoPericia = { id: string; proposta_id: number; status: string; created_at: string; concluida_em: string | null; nome_signatario?: string; email_signatario?: string; numero?: string };
 export type FichaPericia = {
   id: string; clienteId: number; cliente: string; numero: string; vendedor: string;
   aceitaEm: string | null; contrato: string; camposPendentes: CampoPendente[];
+  consultaContratoPendente?: boolean;
 };
 export type CampoPendente = { id: string; label: string; tipo: 'text' | 'date' | 'number' | 'email' };
 const campos: Record<string, string> = {
@@ -96,7 +97,7 @@ export function dataExcel(v: unknown): number | null {
   if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== iso) return null;
   return ms / 86400000 + 25569;
 }
-export function montarCelulas(c: ClientePericia, r: RevisionalPericia, consultor: string) {
+export function montarCelulas(c: ClientePericia, r: RevisionalPericia, consultor: string, contrato: Record<string, ValorCelula> = {}) {
   const extra = objeto(c.dados_customizados), rev = objeto(extra.revisional), ficha = objeto(extra.pericia);
   const d = objeto(r.dados), resultado = objeto(r.resultado), contratante = objeto(ficha.contratante);
   const get = (key: string) => ficha[key] ?? extra[key] ?? rev[key] ?? c[key];
@@ -107,8 +108,8 @@ export function montarCelulas(c: ClientePericia, r: RevisionalPericia, consultor
     ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(r.respondida_em)) : null;
   const modalidade = texto(d.modalidade_emprestimo);
   const cells: Record<string, ValorCelula> = {
-    B2: consultor, G2: dataExcel(aceitaEm), B5: texto(c.nome), B6: texto(c.cpf), F6: texto(c.rg),
-    B7: texto(c.email), F7: texto(get('profissao')), B8: dataExcel(c.data_nascimento), F8: texto(c.telefone1),
+    B2: consultor, G2: dataExcel(aceitaEm), B5: texto(c.nome) || texto(r.cliente_nome), B6: texto(c.cpf) || texto(r.cliente_documento), F6: texto(c.rg),
+    B7: texto(c.email), F7: texto(get('profissao')), B8: dataExcel(c.data_nascimento), F8: texto(c.telefone1) || texto(r.cliente_telefone),
     B9: texto(get('estado_civil')), F9: texto(c.telefone2),
     B12: texto(contratante.nome), B13: texto(contratante.documento), F13: texto(contratante.rg),
     B14: texto(contratante.email), F14: texto(contratante.profissao), B15: dataExcel(contratante.data_nascimento),
@@ -124,6 +125,9 @@ export function montarCelulas(c: ClientePericia, r: RevisionalPericia, consultor
     G43: dataExcel(get('vencimento_pagamento')), A44: '', C44: null, E44: null, G44: null,
     A45: '', C45: null, E45: null, G45: null, B46: numero(get('valor_contratacao')),
   };
+  for (const [id, value] of Object.entries(contrato)) {
+    if (id in cells && (cells[id] === '' || cells[id] === null)) cells[id] = value;
+  }
   const manual = objeto(extra.pre_venda);
   const pendentes: CampoPendente[] = [];
   for (const [id, label] of Object.entries(campos)) {

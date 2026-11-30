@@ -139,3 +139,40 @@ test('both HTTP endpoints reject unauthenticated access before fetching a client
     assert.match(response.headers.get('Cache-Control'), /no-store/);
   }
 });
+
+test('reads fields from a signed model PDF and keeps existing CRM values', async () => {
+  const { jsPDF } = require('jspdf');
+  const { extractText } = await import('unpdf');
+  const { lerCamposContrato, celulasContrato } = load('app/lib/pericia/contrato.ts');
+  const modelo = [
+    '{cliente_nome}, {cliente_estado_civil}, inscrito(a) no CPF sob o nº {cliente_cpf}, residente e domiciliado(a) à {cliente_endereco} – CEP: {cliente_cep}, doravante denominado(a) CONTRATANTE;',
+    'CLÁUSULA 2ª: O CONTRATANTE pagará a importância de {honorarios_valor} ({honorarios_valor_extenso}) à CONTRATADA, que serão pagos nas seguintes condições:',
+    '- {forma_pagamento}.',
+    'PARÁGRAFO ÚNICO: Texto.',
+  ].join('\n');
+  const conteudo = modelo
+    .replace('{cliente_nome}', 'CLIENTE TESTE').replace('{cliente_estado_civil}', 'casada')
+    .replace('{cliente_cpf}', '001.002.003-04').replace('{cliente_endereco}', 'Rua das Flores, 12 - Goiânia/GO')
+    .replace('{cliente_cep}', '74000-000').replace('{honorarios_valor}', 'R$ 1.500,00')
+    .replace('{honorarios_valor_extenso}', 'mil e quinhentos reais').replace('{forma_pagamento}', 'Pix à vista');
+  const pdf = new jsPDF();
+  pdf.text(pdf.splitTextToSize(conteudo, 175), 15, 25);
+  const { text } = await extractText(new Uint8Array(pdf.output('arraybuffer')), { mergePages: true });
+  const lidos = lerCamposContrato(text, [modelo], 'CLIENTE TESTE');
+  const contrato = { nome_signatario: 'Cliente Teste', email_signatario: 'assinatura@example.test', numero: '5562999991111', status: 'concluida' };
+  const fallback = celulasContrato(crm, rev, contrato, lidos);
+  const { cells, pendentes } = model.montarCelulas(crm, rev, 'Ana Silva', fallback);
+  assert.equal(cells.B7, 'cliente@example.test');
+  assert.equal(cells.B9, 'casada');
+  assert.equal(cells.B12, 'Cliente Teste');
+  assert.equal(cells.B13, '00100200304');
+  assert.equal(cells.B20, '12');
+  assert.equal(cells.F21, '74000-000');
+  assert.equal(cells.B46, 1500);
+  assert.equal(cells.A43, 'Pix');
+  assert.equal(cells.E43, 1);
+  assert.ok(!pendentes.some(c => ['B9', 'B12', 'B13', 'B20', 'F21', 'B46'].includes(c.id)));
+  const outro = celulasContrato(crm, rev, { ...contrato, nome_signatario: 'Outro contratante' }, lidos);
+  assert.equal(outro.B7, undefined);
+  assert.equal(outro.B12, 'Outro contratante');
+});
