@@ -10,6 +10,8 @@ import Honorarios from "./_sections/Honorarios";
 import Relatorios from "./_sections/Relatorios";
 import ConfigRevisional from "./_sections/ConfigRevisional";
 import Clientes from "./_sections/Clientes";
+import PreVenda from "./_sections/PreVenda";
+import { temPericia } from "../../lib/pericia/model";
 
 import Icone from "../../components/a2/Icone";
 // ═══════════════════════════════════════════════════════════════════════
@@ -17,7 +19,7 @@ import Icone from "../../components/a2/Icone";
 // grupos à esquerda e a tela ativa à direita (no celular vira um botão).
 // ═══════════════════════════════════════════════════════════════════════
 
-type Item = { key: string; label: string; icone: string; soGestor?: boolean };
+type Item = { key: string; label: string; icone: string; soGestor?: boolean; soPreVenda?: boolean };
 type Grupo = { nome: string; itens: Item[] };
 
 const GRUPOS: Grupo[] = [
@@ -25,6 +27,7 @@ const GRUPOS: Grupo[] = [
     { key: "painel",    label: "Painel financeiro", icone: "grafico" },
     { key: "andamento", label: "Funil",             icone: "funil" },
     { key: "clientes",  label: "Clientes",          icone: "usuarios" },
+    { key: "prevenda",  label: "Pré-Venda",         icone: "documento", soPreVenda: true },
   ]},
   { nome: "Contratos", itens: [
     { key: "contratos", label: "Contratos dos clientes", icone: "documento" },
@@ -48,6 +51,7 @@ const SECTIONS: Record<string, React.ComponentType<any>> = {
   relatorios: Relatorios,
   config: ConfigRevisional,
   clientes: Clientes,
+  prevenda: PreVenda,
 };
 
 const LABELS: Record<string, string> = Object.fromEntries(GRUPOS.flatMap((g) => g.itens.map((i) => [i.key, i.label])));
@@ -85,7 +89,7 @@ export default function RevisionalLayolt() {
   };
 
   const gruposVisiveis = GRUPOS
-    .map((g) => ({ ...g, itens: g.itens.filter((i) => !i.soGestor || podeConfig) }))
+    .map((g) => ({ ...g, itens: g.itens.filter((i) => (!i.soGestor || podeConfig) && (!i.soPreVenda || temPericia(dados.wsId || ""))) }))
     .filter((g) => g.itens.length > 0);
 
   if (loading) return <div style={{ padding: 48, textAlign: "center", color: "#94A3B8" }}>Carregando…</div>;
@@ -102,7 +106,7 @@ export default function RevisionalLayolt() {
     );
   }
 
-  const abaValida = SECTIONS[aba] && (aba !== "config" || podeConfig) ? aba : "painel";
+  const abaValida = SECTIONS[aba] && (aba !== "config" || podeConfig) && (aba !== "prevenda" || temPericia(dados.wsId || "")) ? aba : "painel";
   const Comp = SECTIONS[abaValida];
 
   const botao = (i: Item) => {

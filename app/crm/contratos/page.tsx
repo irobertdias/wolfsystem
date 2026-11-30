@@ -12,6 +12,7 @@ import { opcoesAssinatura, type OpcoesAssinatura } from "../../lib/assinatura-op
 import VisualizadorContrato from "./VisualizadorContrato";
 import { textoContratoRevisional, aplicarModelo, modelosDoWorkspace, modeloSugerido, juntarModelos } from "../../lib/revisional-contrato";
 import { reaisPorExtenso } from "../../lib/extenso";
+import { salvarDadosContratoNoCrm } from "../../lib/pericia/salvar-contrato";
 
 // Caixinhas do popup "Dados do contrato" (marcadores que o vendedor completa).
 const CAMPO_DADO: Record<string, { rotulo: string; placeholder?: string; opcoes?: string[]; sugestoes?: string[]; largo?: boolean }> = {
@@ -278,6 +279,7 @@ export default function ContratosPage() {
 
   // Proposta revisional aceita que originou este contrato (marca "contrato gerado" ao enviar).
   const propostaRevisionalRef = useRef<string>("");
+  const digitadosContratoRef = useRef<Record<string, string>>({});
   const revisionalTratada = useRef(false);
 
   async function abrirNovoContrato(preenchido?: Partial<FormContrato>, escolha?: EscolhaModelo) {
@@ -357,6 +359,8 @@ export default function ContratosPage() {
     if (dadosPend.chaves.includes("cliente_cep") && v.cliente_cep.replace(/\D/g, "").length !== 8) { setDadosPend({ ...dadosPend, erro: "CEP precisa ter 8 números" }); return; }
     const email = v.cliente_email.trim();
     const conteudo = aplicarModelo(dadosPend.form.conteudo, Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x).trim()])));
+    // Guarda o que o vendedor digitou: vai para o cadastro do cliente (ficha da Pré-Venda).
+    digitadosContratoRef.current = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x ?? "").trim()]).filter(([, x]) => x));
     setFormContrato({ ...dadosPend.form, conteudo, email });
     setDadosPend(null);
     setErro("");
@@ -576,6 +580,12 @@ export default function ContratosPage() {
       });
       const data = await response.json();
       const eraEdicao = Boolean(editando);
+      // Pré-Venda: grava os dados do contrato no cadastro do cliente do CRM.
+      if (formContrato.origem === "crm" && formContrato.proposta_id) {
+        await salvarDadosContratoNoCrm(supabase, workspaceId, Number(formContrato.proposta_id), formContrato.conteudo, { ...digitadosContratoRef.current, cliente_email: formContrato.email.trim() })
+          .catch(() => undefined);
+      }
+      digitadosContratoRef.current = {};
       if (!eraEdicao && propostaRevisionalRef.current) {
         await requisicao(`/api/revisional/propostas/${propostaRevisionalRef.current}`, {
           method: "PATCH", headers: { "Content-Type": "application/json" },

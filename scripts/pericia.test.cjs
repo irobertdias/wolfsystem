@@ -42,7 +42,7 @@ test('seller isolation includes direct-download ownership, transfers, duplicate 
 test('missing data stays blank; zeros and identifiers keep their meanings', () => {
   const { cells, pendentes } = model.montarCelulas(crm, rev, 'Ana Silva');
   assert.equal(cells.B34, 0); assert.equal(cells.B6, '00100200304'); assert.equal(cells.F6, '00123456');
-  assert.equal(cells.B12, ''); assert.equal(cells.B46, null); assert.ok(pendentes.some(c => c.id === 'B46'));
+  assert.equal(cells.B12, 'CLIENTE TESTE'); assert.equal(cells.B13, '00100200304'); assert.equal(cells.B46, null); assert.ok(pendentes.some(c => c.id === 'B46'));
   assert.equal(model.numero('1.234,56'), 1234.56); assert.equal(model.numero('1.234'), 1.234);
   assert.equal(model.dataExcel('2026-02-30'), null); assert.equal(model.dataExcel(''), null);
   assert.equal(model.situacaoContrato(undefined), 'Sem contrato no sistema');
@@ -58,7 +58,7 @@ test('xlsx preserves layout and validation, never retains sample client, escapes
   assert.deepEqual(wb.SheetNames, ['Plan1', 'Plan2', 'Plan3']);
   assert.equal(sheet.B5.t, 's'); assert.equal(sheet.B5.f, undefined); assert.equal(sheet.B5.v, cells.B5);
   assert.equal(sheet.B34.v, 0); assert.equal(sheet.B6.v, '00100200304'); assert.equal(sheet.B30.t, 'n');
-  assert.equal(sheet.B12?.v ?? '', ''); assert.equal(sheet.C20.v, 'COMPLEMENTO'); assert.equal(sheet.C25.v, 'QUITAÇÃO');
+  assert.equal(sheet.B12.v, cells.B5); assert.equal(sheet.B12.f, undefined); assert.equal(sheet.C20.v, 'COMPLEMENTO'); assert.equal(sheet.C25.v, 'QUITAÇÃO');
   assert.equal(sheet.E37.v, 'DOCUMENTAÇÃO'); assert.equal(sheet.E38.v, 'DADOS FICHA');
   const before = XLSX.CFB.read(template, { type: 'buffer' }); const after = XLSX.CFB.read(output, { type: 'buffer' });
   const xml = String(Buffer.from(XLSX.CFB.find(after, '/xl/worksheets/sheet1.xml').content));
@@ -93,10 +93,12 @@ function fakeDb(tables) {
     }; return q;
   } };
 }
-const acesso = { workspaceId: 'aproveconsultoria', email: 'ana@example.test', isDono: false, isSuperAdmin: false, isAdministrador: true, permissoes: { vendas_equipe: true } };
+const acesso = { workspaceId: 'aproveconsultoria', email: 'ana@example.test', isDono: false, isSuperAdmin: false, isAdministrador: false, perfil: 'Atendente', permissoes: { vendas_equipe: true } };
 const db = fakeDb({ usuarios_workspace: usuarios.map(u => ({ ...u, workspace_id: 'aproveconsultoria' })), workspaces: [{ username: 'aproveconsultoria', owner_email: 'owner@example.test' }], proposta: [crm, { ...crm, id: 2, vendedor: 'Bruno Lima' }], revisional_propostas: [rev, { ...rev, id: '22222222-2222-4222-8222-222222222222', dados: { ...rev.dados, crm_proposta_id: 2 } }], assinatura_wolf_sessoes: [] });
 const service = load('app/api/pericia/_service.ts', { '../_auth': { supabaseServer: db, autenticarWorkspace: async () => acesso, exigirPermissao() {} } });
-test('server list and download deny another seller even for administrator/group-wide sales permission', async () => {
+test('vendedor vê só os clientes dele; administrador e supervisor veem todos', async () => {
+  assert.equal((await service.listarFichas({ ...acesso, isAdministrador: true, perfil: 'Administrador' })).length, 2);
+  assert.equal((await service.listarFichas({ ...acesso, perfil: 'Supervisor' })).length, 2);
   const rows = await service.listarFichas(acesso); assert.equal(rows.length, 1); assert.equal(rows[0].clienteId, 1);
   assert.equal((await service.buscarFicha(acesso, rev.id)).cliente.id, 1);
   await assert.rejects(() => service.buscarFicha(acesso, '22222222-2222-4222-8222-222222222222'), e => e.statusCode === 404);
@@ -140,39 +142,21 @@ test('both HTTP endpoints reject unauthenticated access before fetching a client
   }
 });
 
-test('reads fields from a signed model PDF and keeps existing CRM values', async () => {
-  const { jsPDF } = require('jspdf');
-  const { extractText } = await import('unpdf');
-  const { lerCamposContrato, celulasContrato } = load('app/lib/pericia/contrato.ts');
-  const modelo = [
-    '{cliente_nome}, {cliente_estado_civil}, inscrito(a) no CPF sob o nº {cliente_cpf}, residente e domiciliado(a) à {cliente_endereco} – CEP: {cliente_cep}, doravante denominado(a) CONTRATANTE;',
-    'CLÁUSULA 2ª: O CONTRATANTE pagará a importância de {honorarios_valor} ({honorarios_valor_extenso}) à CONTRATADA, que serão pagos nas seguintes condições:',
-    '- {forma_pagamento}.',
-    'PARÁGRAFO ÚNICO: Texto.',
-  ].join('\n');
-  const conteudo = modelo
-    .replace('{cliente_nome}', 'CLIENTE TESTE').replace('{cliente_estado_civil}', 'casada')
-    .replace('{cliente_cpf}', '001.002.003-04').replace('{cliente_endereco}', 'Rua das Flores, 12 - Goiânia/GO')
-    .replace('{cliente_cep}', '74000-000').replace('{honorarios_valor}', 'R$ 1.500,00')
-    .replace('{honorarios_valor_extenso}', 'mil e quinhentos reais').replace('{forma_pagamento}', 'Pix à vista');
-  const pdf = new jsPDF();
-  pdf.text(pdf.splitTextToSize(conteudo, 175), 15, 25);
-  const { text } = await extractText(new Uint8Array(pdf.output('arraybuffer')), { mergePages: true });
-  const lidos = lerCamposContrato(text, [modelo], 'CLIENTE TESTE');
-  const contrato = { nome_signatario: 'Cliente Teste', email_signatario: 'assinatura@example.test', numero: '5562999991111', status: 'concluida' };
-  const fallback = celulasContrato(crm, rev, contrato, lidos);
-  const { cells, pendentes } = model.montarCelulas(crm, rev, 'Ana Silva', fallback);
-  assert.equal(cells.B7, 'cliente@example.test');
-  assert.equal(cells.B9, 'casada');
-  assert.equal(cells.B12, 'Cliente Teste');
-  assert.equal(cells.B13, '00100200304');
-  assert.equal(cells.B20, '12');
-  assert.equal(cells.F21, '74000-000');
-  assert.equal(cells.B46, 1500);
-  assert.equal(cells.A43, 'Pix');
-  assert.equal(cells.E43, 1);
-  assert.ok(!pendentes.some(c => ['B9', 'B12', 'B13', 'B20', 'F21', 'B46'].includes(c.id)));
-  const outro = celulasContrato(crm, rev, { ...contrato, nome_signatario: 'Outro contratante' }, lidos);
-  assert.equal(outro.B7, undefined);
-  assert.equal(outro.B12, 'Outro contratante');
+test('dados do contrato gravados no cadastro preenchem a ficha; contratante = financiado', () => {
+  const { lerDadosContrato } = load('app/lib/pericia/contrato-texto.ts');
+  const texto = 'APROVE LTDA, inscrita no CNPJ, doravante denominada CONTRATADA, e; FULANO DE TAL, casado(a), inscrito(a) no CPF sob o nº 001.002.003-04, residente e domiciliado(a) à Rua das Flores, 12 apto 3 – CEP: 74000-000, doravante denominado(a) CONTRATANTE; CLÁUSULA 1ª: financiamento ao credor BV FINANCEIRA. PARÁGRAFO ÚNICO: x. pagará a importância de R$ 1.500,00 (mil e quinhentos reais) à CONTRATADA, que serão pagos nas seguintes condições: - Cartão de crédito em até 10 vezes. PARÁGRAFO ÚNICO: y. notificada através do e-mail fulano@example.test e telefone (62) 99999-1111, respeitando';
+  const lidos = lerDadosContrato(texto);
+  assert.equal(lidos.cliente_estado_civil, 'casado(a)');
+  assert.equal(lidos.cliente_cep, '74000-000');
+  assert.equal(lidos.banco, 'BV FINANCEIRA');
+  const cliente = { ...crm, email: null, endereco: null, dados_customizados: { contrato_dados: { ...lidos, cep_info: { bairro: 'Centro', cidade: 'Goiânia', uf: 'GO' } } } };
+  const { cells, pendentes } = model.montarCelulas(cliente, { ...rev, dados: { ...rev.dados, banco: '' } }, 'Ana Silva');
+  assert.equal(cells.B7, 'fulano@example.test');
+  assert.equal(cells.B9, 'Casado(a)');
+  assert.equal(cells.B19, 'Rua das Flores'); assert.equal(cells.B20, '12'); assert.equal(cells.E20, 'apto 3');
+  assert.equal(cells.B21, 'Centro'); assert.equal(cells.B22, 'Goiânia'); assert.equal(cells.F22, 'GO'); assert.equal(cells.F21, '74000-000');
+  assert.equal(cells.F30, 'BV FINANCEIRA');
+  assert.equal(cells.B46, 1500); assert.equal(cells.C43, 1500); assert.equal(cells.A43, 'Crédito Digitado'); assert.equal(cells.E43, 10);
+  assert.equal(cells.B12, 'CLIENTE TESTE'); assert.equal(cells.B14, 'fulano@example.test'); assert.equal(cells.B16, 'Casado(a)');
+  assert.ok(!pendentes.some(c => ['B7', 'B9', 'B19', 'B21', 'F30', 'B46', 'A43'].includes(c.id)));
 });

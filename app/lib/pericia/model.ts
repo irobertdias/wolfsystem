@@ -106,24 +106,33 @@ export function montarCelulas(c: ClientePericia, r: RevisionalPericia, consultor
   const proposta = atual !== null && corrigida !== null ? `Redução de ${money(atual)} para ${money(corrigida)}` : '';
   const aceitaEm = r.respondida_em && Number.isFinite(Date.parse(r.respondida_em))
     ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(r.respondida_em)) : null;
-  const modalidade = texto(d.modalidade_emprestimo);
+  const modalidade = normal(d.modalidade_emprestimo || d.modalidade);
+  // Dados gravados quando o contrato foi gerado (texto do contrato + popup do vendedor) e o CEP consultado.
+  const cd = objeto(extra.contrato_dados), cep = objeto(cd.cep_info);
+  const endereco = separarEndereco(texto(c.endereco) || texto(cd.cliente_endereco), cep);
+  const pagamento = formaPagamento(texto(get('forma_pagamento')) || texto(cd.forma_pagamento));
+  const honorarios = numero(get('valor_contratacao')) ?? numero(cd.honorarios_valor);
   const cells: Record<string, ValorCelula> = {
-    B2: consultor, G2: dataExcel(aceitaEm), B5: texto(c.nome) || texto(r.cliente_nome), B6: texto(c.cpf) || texto(r.cliente_documento), F6: texto(c.rg),
-    B7: texto(c.email), F7: texto(get('profissao')), B8: dataExcel(c.data_nascimento), F8: texto(c.telefone1) || texto(r.cliente_telefone),
-    B9: texto(get('estado_civil')), F9: texto(c.telefone2),
+    B2: consultor, G2: dataExcel(aceitaEm), B5: texto(c.nome) || texto(r.cliente_nome),
+    B6: texto(c.cpf) || texto(r.cliente_documento) || texto(cd.cliente_cpf), F6: texto(c.rg) || texto(cd.cliente_rg),
+    B7: texto(c.email) || texto(cd.cliente_email), F7: texto(get('profissao')) || texto(cd.cliente_profissao),
+    B8: dataExcel(c.data_nascimento), F8: texto(c.telefone1) || texto(cd.cliente_telefone) || texto(r.cliente_telefone),
+    B9: estadoCivil(texto(get('estado_civil')) || texto(cd.cliente_estado_civil)), F9: texto(c.telefone2),
     B12: texto(contratante.nome), B13: texto(contratante.documento), F13: texto(contratante.rg),
     B14: texto(contratante.email), F14: texto(contratante.profissao), B15: dataExcel(contratante.data_nascimento),
     F15: texto(contratante.telefone1), B16: texto(contratante.estado_civil), F16: texto(contratante.telefone2),
-    B19: texto(c.endereco), B20: texto(get('numero')), E20: texto(get('complemento')), B21: texto(get('bairro')),
-    F21: texto(c.cep), B22: texto(c.cidade), F22: texto(c.estado), B25: 'X', E25: '', G25: texto(get('prazo_servico')),
-    B26: proposta, B30: numero(d.valor_financiado), F30: texto(d.banco), B31: numero(d.prazo), B32: atual,
+    B19: texto(get('logradouro')) || endereco.rua, B20: texto(get('numero')) || endereco.numero, E20: texto(get('complemento')) || endereco.complemento,
+    B21: texto(get('bairro')) || texto(cep.bairro), F21: texto(c.cep) || texto(cd.cliente_cep),
+    B22: texto(c.cidade) || texto(cep.cidade), F22: texto(c.estado) || texto(cep.uf), B25: 'X', E25: '', G25: texto(get('prazo_servico')),
+    B26: proposta, B30: numero(d.valor_financiado), F30: texto(d.banco) || texto(cd.banco), B31: numero(d.prazo), B32: atual,
     B33: numero(d.pagas), B34: numero(d.atrasadas),
-    F33: r.tipo === 'emprestimo' ? (modalidade.startsWith('consignado') ? 'Consignado' : 'Empréstimo pessoal') : (r.tipo === 'imovel' ? 'Financiamento Imobiliário' : 'Financiamento Veículo'),
-    B37: texto(get('placa')), B38: texto(get('cor')), B39: texto(d.modelo), B40: texto(d.ano),
+    F33: r.tipo === 'emprestimo' ? (modalidade.startsWith('consignado') ? 'Empréstimo Consignado' : 'Empréstimo Pessoal') : (r.tipo === 'imovel' ? 'Financiamento Imobiliário' : 'Financiamento Veiculo'),
+    B37: texto(get('placa')) || texto(cd.veiculo_placa), B38: texto(get('cor')) || texto(cd.veiculo_cor),
+    B39: texto(d.modelo) || texto(cd.veiculo_modelo), B40: texto(d.ano) || texto(cd.veiculo_ano),
     G37: '', G38: '', G39: '', G40: '',
-    A43: texto(get('forma_pagamento')), C43: numero(get('valor_contratacao')), E43: numero(get('quantidade_pagamentos')),
-    G43: dataExcel(get('vencimento_pagamento')), A44: '', C44: null, E44: null, G44: null,
-    A45: '', C45: null, E45: null, G45: null, B46: numero(get('valor_contratacao')),
+    A43: pagamento.forma, C43: pagamento.forma ? honorarios : null, E43: numero(get('quantidade_pagamentos')) ?? pagamento.vezes,
+    G43: dataExcel(get('vencimento_pagamento')) ?? dataExcel(aceitaEm), A44: pagamento.forma2, C44: null, E44: pagamento.forma2 ? pagamento.vezes2 : null, G44: null,
+    A45: '', C45: null, E45: null, G45: null, B46: honorarios,
   };
   for (const [id, value] of Object.entries(contrato)) {
     if (id in cells && (cells[id] === '' || cells[id] === null)) cells[id] = value;
@@ -131,11 +140,59 @@ export function montarCelulas(c: ClientePericia, r: RevisionalPericia, consultor
   const manual = objeto(extra.pre_venda);
   const pendentes: CampoPendente[] = [];
   for (const [id, label] of Object.entries(campos)) {
-    if (r.tipo !== 'veiculo' && ['B37','B38','B39','B40'].includes(id)) continue;
-    if (cells[id] !== '' && cells[id] !== null) continue;
+    // O que o vendedor completou na Pré-Venda vale sobre o automático.
     const value = valorManual(id, manual[id]);
-    if (value !== null) cells[id] = value;
-    else pendentes.push({ id, label, tipo: tipoCampo(id) });
+    if (value !== null) { cells[id] = value; continue; }
+    if (cells[id] !== '' && cells[id] !== null) continue;
+    if (!ESSENCIAIS.has(id)) continue;
+    if (r.tipo !== 'veiculo' && ['B37','B38','B39','B40'].includes(id)) continue;
+    pendentes.push({ id, label, tipo: tipoCampo(id) });
+  }
+  // Contratante = o próprio financiado (salvo se houver outro contratante gravado).
+  if (!texto(contratante.nome)) {
+    const copia: [string, string][] = [['B12','B5'],['B13','B6'],['F13','F6'],['B14','B7'],['F14','F7'],['B15','B8'],['F15','F8'],['B16','B9'],['F16','F9']];
+    for (const [destino, origem] of copia) cells[destino] = cells[origem];
   }
   return { cells, pendentes };
+}
+
+/** Campos que contam como "faltando" (os opcionais da planilha não entram). */
+const ESSENCIAIS = new Set(['B6','F6','B7','F7','B8','F8','B9','B19','B20','B21','F21','B22','F22','B26','B30','F30','B31','B32','B33','B34','B37','B38','B39','B40','A43','C43','B46']);
+
+const ESTADOS: [RegExp, string][] = [[/casad/i, 'Casado(a)'], [/solteir/i, 'Solteiro(a)'], [/divorciad/i, 'Divorciado(a)'], [/vi[úu]v/i, 'Viúvo(a)'], [/uni[ãa]o est/i, 'União estável'], [/separad/i, 'Separado(a)']];
+function estadoCivil(v: string) { return v ? (ESTADOS.find(([re]) => re.test(v))?.[1] || v) : ''; }
+
+/** Formas da planilha (lista da coluna I): Boleto, Crédito Digitado, Crédito Link, Dinheiro, Pix / Transf ou Deposito. */
+function rotuloForma(s: string) {
+  if (/cart[ãa]o|cr[ée]dito/i.test(s)) return /link/i.test(s) ? 'Crédito Link' : 'Crédito Digitado';
+  if (/boleto/i.test(s)) return 'Boleto';
+  if (/dinheiro|esp[ée]cie/i.test(s)) return 'Dinheiro';
+  if (/pix|transf|dep[óo]sito/i.test(s)) return 'Pix / Transf ou Deposito';
+  return '';
+}
+function formaPagamento(s: string) {
+  const out = { forma: '', vezes: null as number | null, forma2: '', vezes2: null as number | null };
+  if (!s) return out;
+  // "Entrada via Pix e o restante no Cartão em 2 x" → duas formas
+  const partes = s.split(/\s+e\s+(?:o\s+)?restante\s+/i);
+  const vezes = (p: string) => { const m = p.match(/(\d{1,2})\s*(?:x\b|vezes|parcelas?)/i); return m ? Number(m[1]) : (/vista/i.test(p) ? 1 : null); };
+  out.forma = rotuloForma(partes[0]) || s.slice(0, 60);
+  out.vezes = partes.length > 1 ? 1 : vezes(partes[0]);
+  if (partes[1]) { out.forma2 = rotuloForma(partes[1]); out.vezes2 = vezes(partes[1]); }
+  return out;
+}
+
+/** Separa "RUA X, 123 - BAIRRO CIDADE - UF" em rua, número e complemento (bairro/cidade/UF vêm do CEP). */
+function separarEndereco(bruto: string, cep: Registro) {
+  const out = { rua: '', numero: '', complemento: '' };
+  if (!bruto) { out.rua = texto(cep.logradouro); return out; }
+  const m = bruto.match(/^(.*?)[,\s]+(?:n[º°o.]?\s*)?(\d{1,6}[A-Za-z]?|S\/?N)\b\s*(.*)$/i);
+  if (m && m[1].trim().length >= 3) {
+    out.rua = texto(cep.logradouro) || m[1].replace(/[,\s-]+$/, '').trim();
+    out.numero = m[2].toUpperCase();
+    const resto = m[3].replace(/^[\s,–-]+/, '');
+    const comp = resto.match(/^((?:AP(?:TO)?|APARTAMENTO|BL(?:OCO)?|CASA|CS|LOTE|LT|QD|QUADRA|SALA|FUNDOS|COND)\b[^,–-]{0,40})/i);
+    if (comp) out.complemento = comp[1].trim();
+  } else out.rua = texto(cep.logradouro) || bruto;
+  return out;
 }

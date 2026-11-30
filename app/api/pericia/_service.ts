@@ -1,8 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { autenticarWorkspace, exigirPermissao, supabaseServer, type AcessoWolf } from '../_auth';
 import { temPericia, idCrm, podeLerFicha, vendedorDaFicha, montarCelulas, situacaoContrato, objeto, valorManual, type RevisionalPericia, type ClientePericia, type UsuarioPericia, type ContratoPericia, type FichaPericia, type ValorCelula } from '../../lib/pericia/model';
-import { celulasContrato } from '../../lib/pericia/contrato';
-import { dadosDoContrato } from './_contrato';
+import { buscarCep } from '../../lib/pericia/salvar-contrato';
 
 export const SEM_CACHE = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Authorization, Cookie', 'X-Content-Type-Options': 'nosniff' };
 const erro = (message: string, statusCode: number) => Object.assign(new Error(message), { statusCode });
@@ -30,8 +29,17 @@ async function usuarios(workspace: string): Promise<UsuarioPericia[]> {
 
 type Contexto = { revisional: RevisionalPericia; cliente: ClientePericia; vendedor: string; contrato?: ContratoPericia; dadosContrato?: Record<string, ValorCelula>; consultaContratoPendente?: boolean };
 function visivel(acesso: AcessoWolf, c: ClientePericia, r: RevisionalPericia, roster: UsuarioPericia[]) {
-  // Team/global sales permissions do not unlock another seller's expert report.
-  return podeLerFicha(acesso.email, acesso.isDono || acesso.isSuperAdmin, c, r, roster);
+  // Dono, administrador e supervisor veem todas; o vendedor só as fichas dos clientes dele.
+  const gestor = acesso.isDono || acesso.isSuperAdmin || acesso.isAdministrador || acesso.perfil === 'Administrador' || acesso.perfil === 'Supervisor';
+  return podeLerFicha(acesso.email, gestor, c, r, roster);
+}
+
+/** Completa bairro/cidade/UF pelo CEP quando o cadastro ainda não tem essa consulta. */
+async function comCep(c: ClientePericia): Promise<ClientePericia> {
+  const dc = objeto(c.dados_customizados), cd = objeto(dc.contrato_dados);
+  if (objeto(cd.cep_info).cidade) return c;
+  const info = await buscarCep(String(c.cep || cd.cliente_cep || ''));
+  return info ? { ...c, dados_customizados: { ...dc, contrato_dados: { ...cd, cep_info: info } } } : c;
 }
 export async function buscarFicha(acesso: AcessoWolf, id: string): Promise<Contexto> {
   if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id)) throw erro('Ficha não encontrada.', 404);
@@ -49,15 +57,13 @@ export async function buscarFicha(acesso: AcessoWolf, id: string): Promise<Conte
   const { data: contratos, error: erroContrato } = await supabaseServer.from('assinatura_wolf_sessoes').select(COLUNAS_CONTRATO).eq('workspace_id', acesso.workspaceId).eq('proposta_id', c.id).order('created_at', { ascending: false }).limit(1);
   if (erroContrato) throw erro('Não foi possível consultar a situação do contrato.', 502);
   const contrato = contratos?.[0] as ContratoPericia | undefined;
-  const { celulas, pendente } = await dadosDoContrato(c, r, contrato);
-  return { revisional: r, cliente: c, vendedor: vendedorDaFicha(c, r, roster)?.nome || c.vendedor || r.consultor_nome, contrato, dadosContrato: celulas, consultaContratoPendente: pendente };
+  return { revisional: r, cliente: await comCep(c), vendedor: vendedorDaFicha(c, r, roster)?.nome || c.vendedor || r.consultor_nome, contrato };
 }
 
 export function resumo(ctx: Contexto): FichaPericia {
   return { id: ctx.revisional.id, clienteId: ctx.cliente.id, cliente: ctx.cliente.nome, numero: ctx.revisional.numero,
     vendedor: ctx.vendedor, aceitaEm: ctx.revisional.respondida_em,
     contrato: situacaoContrato(ctx.contrato, objeto(ctx.revisional.dados).contrato_gerado),
-    consultaContratoPendente: ctx.consultaContratoPendente ?? ctx.contrato?.status === 'concluida',
     camposPendentes: montarCelulas(ctx.cliente, ctx.revisional, ctx.vendedor, ctx.dadosContrato).pendentes };
 }
 
@@ -118,10 +124,7 @@ export async function listarFichas(acesso: AcessoWolf): Promise<FichaPericia[]> 
       for (const contrato of (data || []) as ContratoPericia[]) if (!ultimos.has(Number(contrato.proposta_id))) ultimos.set(Number(contrato.proposta_id), contrato);
       if (!data || data.length < 500) break;
     }
-    for (const ctx of grupo) {
-      ctx.contrato = ultimos.get(ctx.cliente.id);
-      if (ctx.contrato) ctx.dadosContrato = celulasContrato(ctx.cliente, ctx.revisional, ctx.contrato, {});
-    }
+    for (const ctx of grupo) ctx.contrato = ultimos.get(ctx.cliente.id);
   }
   return contexts.map(resumo);
 }

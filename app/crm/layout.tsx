@@ -6,7 +6,6 @@ import { supabase } from "../lib/supabase";
 import { usePermissao } from "../hooks/usePermissao";
 import { useModulos } from "../hooks/useModulos";
 import { useWorkspace } from "../hooks/useWorkspace";
-import { temPericia } from "../lib/pericia/model";
 import { ehRevisional, verticalDoWorkspace, vocabularioDoWorkspace, SISTEMA_DO_NICHO } from "../lib/vertical-workspace";
 import { ROTULO, iconeNicho } from "../lib/arte-nicho";
 import AuthGuard from "../components/AuthGuard";
@@ -268,7 +267,6 @@ export default function CRMLayout({ children }: { children: React.ReactNode }) {
     { path: "/crm/contratos", label: "Contratos", icon: "📄", visivel: podeVerContratos },
     // No workspace que já é escritório revisional (/crm/revisional), este vira "Propostas".
     { path: "/crm/propostas-revisional", label: revisional ? "Propostas" : "Revisional", icon: revisional ? "📨" : "⚖️", visivel: modulosCarregados && podeVerPropostasRevisional },
-    { path: "/crm/pericia", label: "Pré-Venda", icon: "📋", visivel: isSuperAdmin || temPericia(wsAberto) },
     { path: "/crm/meta-ads", label: "Central Ads", icon: "📣", visivel: podeVerMetaAds },
     { path: "/crm/telefonia", label: "Telefonia", icon: "📞", visivel: modulosCarregados && podeVerTelefonia },
     { path: "/crm/cobranca", label: "Cobrança", icon: "💳", visivel: modulosCarregados && podeVerCobranca },
@@ -301,7 +299,7 @@ export default function CRMLayout({ children }: { children: React.ReactNode }) {
 
   // Barra compacta: os primeiros módulos ficam à vista; o resto vai para "Mais".
   // O módulo aberto sempre aparece na barra, mesmo se estiver no "Mais".
-  const LIMITE_BARRA = launchers[5]?.path === "/crm/propostas-revisional" && launchers[6]?.path === "/crm/pericia" ? 7 : 6;
+  const LIMITE_BARRA = 6;
   const principais = launchers.slice(0, LIMITE_BARRA);
   const ativoExtra = launchers.slice(LIMITE_BARRA).find((item) => launcherAtivo(item.path));
   if (ativoExtra) principais.push(ativoExtra);
