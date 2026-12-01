@@ -759,6 +759,25 @@ body {
   .wolf-chat-workspace { padding: 16px 24px 20px; box-sizing: border-box; }
   .wolf-chat-navigation > div:first-child span { white-space: nowrap; }
 }
+/* Celular: o menu do Atendimento é uma gaveta vertical (☰), não a barra horizontal do computador. */
+.wolf-chat-navigation.wolf-chat-gaveta {
+  position: fixed !important; top: 0 !important; left: 0 !important; bottom: 0 !important;
+  width: 280px !important; max-width: 86vw; height: 100dvh !important; min-height: 0 !important; flex: none !important;
+  flex-direction: column !important; align-items: stretch !important;
+  overflow-x: hidden !important; overflow-y: auto !important;
+  margin: 0 !important; border-radius: 0 0 0 0 !important; border: 0 !important;
+  z-index: 1000 !important; background: #fff !important;
+  box-shadow: 4px 0 24px rgba(15, 23, 42, 0.18) !important;
+}
+.wolf-chat-gaveta > div:first-child { width: auto !important; min-width: 0 !important; height: auto !important; padding: 16px !important; border-bottom: 1px solid #E6ECEA !important; }
+.wolf-chat-gaveta .wolf-chat-modules { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 10px !important; overflow: visible; flex: 1 0 auto; }
+.wolf-chat-gaveta .wolf-chat-modules > div > button { min-width: 0 !important; width: 100% !important; height: auto !important; padding: 10px 12px !important; font-size: 14px !important; }
+.wolf-chat-gaveta .wolf-chat-modules > div > button > span:first-child > span:first-child { display: inline-flex !important; }
+.wolf-chat-gaveta .wolf-chat-modules > div > div { position: static !important; min-width: 0 !important; padding: 2px 0 6px 10px !important; border: 0 !important; box-shadow: none !important; background: transparent !important; }
+.wolf-chat-gaveta .wolf-chat-modules > div > div > button { font-size: 14px !important; padding: 10px 12px 10px 36px !important; }
+.wolf-chat-gaveta .wolf-chat-return { margin-left: 0 !important; padding: 12px !important; border-top: 1px solid #E6ECEA !important; background: #F7FAF9 !important; }
+.wolf-chat-gaveta .wolf-chat-return button { width: 100% !important; }
+
 @media (min-width: 761px) and (max-width: 1320px) {
   .wolf-chat-navigation { margin: 12px 14px 0; }
   .wolf-chat-modules > div > button { padding: 0 10px !important; font-size: 13px !important; }

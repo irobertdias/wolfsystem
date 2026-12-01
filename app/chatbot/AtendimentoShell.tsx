@@ -137,7 +137,7 @@ export default function AtendimentoShell({ children }: { children?: ReactNode })
       )}
 
       {/* SIDEBAR */}
-      <div className={`wolf-chat-navigation ${menuMobileAberto ? "open" : ""}`} style={{
+      <div className={`wolf-chat-navigation ${isMobile ? "wolf-chat-gaveta" : ""} ${menuMobileAberto ? "open" : ""}`} style={{
         width: isMobile ? 280 : 240,
         background: "#ffffff",
         borderRight: "1px solid #E6ECEA",
