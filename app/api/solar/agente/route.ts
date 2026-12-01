@@ -222,18 +222,23 @@ export async function POST(request: NextRequest) {
     if (acao === "visita") {
       const p = alvo(b.proposta_id) || minhas[0];
       if (!p) return NextResponse.json({ ok: false, erro: "envie a proposta antes de pedir a visita" });
-      const data = String(b.data || "").slice(0, 60), endereco = String(b.endereco || "").slice(0, 200), obs = String(b.obs || "").slice(0, 300);
-      await atualizarSolar(p.id, `Visita técnica pedida no WhatsApp${data ? ` (${data})` : ""}`, () => ({ visita: { pedida_em: new Date().toISOString(), data, endereco, obs } }),
-        ["LEAD", "PROPOSTA ENVIADA", "ACEITA"].includes(p.status_venda || "") ? "VISITA TECNICA" : undefined, { ...(endereco ? { endereco } : {}), __por: "ia_solar" });
-      const av = await avisarEmpresaSolar(ws, p.id, "visita", [data && `Data sugerida: ${data}`, endereco && `Endereço: ${endereco}`, obs].filter(Boolean).join("\n"));
-      return NextResponse.json({ ok: true, empresa_avisada: av.ok, aviso: "Diga ao cliente que a equipe confirma o dia e o horário com ele." });
+      const data = String(b.data || "").slice(0, 60), horario = String(b.horario || "").slice(0, 40), endereco = String(b.endereco || "").slice(0, 200), obs = String(b.obs || "").slice(0, 300);
+      const nome = String(b.nome || "").slice(0, 120);
+      // A visita só é registrada com os 4 dados confirmados pelo cliente.
+      const faltam = [!nome && "nome do cliente", !endereco && "endereço completo da instalação", !data && "dia", !horario && "horário"].filter(Boolean);
+      if (faltam.length) return NextResponse.json({ ok: false, erro: `Para agendar a visita falta: ${faltam.join(", ")}. Pergunte ao cliente, mostre o resumo (nome, endereço, dia e horário) e peça a confirmação antes de chamar agendar_visita de novo.` });
+      if (b.confirmado !== true) return NextResponse.json({ ok: false, erro: `Antes de agendar, mostre ao cliente o resumo e peça para ele confirmar: Nome: ${nome} · Endereço: ${endereco} · Dia: ${data} · Horário: ${horario}. Quando ele confirmar, chame agendar_visita com confirmado=true.` });
+      await atualizarSolar(p.id, `Visita técnica pedida no WhatsApp: ${data} às ${horario}`, () => ({ visita: { pedida_em: new Date().toISOString(), data, horario, nome, endereco, obs } }),
+        ["LEAD", "PROPOSTA ENVIADA", "ACEITA"].includes(p.status_venda || "") ? "VISITA TECNICA" : undefined, { endereco, ...(nome && !p.nome?.trim() ? { nome } : {}), __por: "ia_solar" });
+      const av = await avisarEmpresaSolar(ws, p.id, "visita", [`Nome: ${nome}`, `Endereço: ${endereco}`, `Dia: ${data}`, `Horário: ${horario}`, obs && `Obs.: ${obs}`].filter(Boolean).join("\n"));
+      return NextResponse.json({ ok: true, empresa_avisada: av.ok, aviso: "Confirme ao cliente o pedido de visita (dia e horário que ele escolheu) e diga que a equipe da Prime Solar confirma com ele por aqui." });
     }
 
     if (acao === "status") {
       return NextResponse.json({ ok: true, propostas: minhas.slice(0, 5).map((p) => { const d = dadosSolar(p); return {
         proposta_id: p.id, numero: d.numero, etapa: etapaSolar(p.status_venda).label, valor: brl(Number(p.valor_plano) || 0),
         potencia: d.resultado ? kwpTxt(d.resultado.kwp) : "", link: d.token ? linkSolar(d.token, origem) : null,
-        link_valido: d.validade_ate ? new Date(d.validade_ate).getTime() > Date.now() : false, aceita: !!d.aceite, visita: d.visita?.data || null,
+        link_valido: d.validade_ate ? new Date(d.validade_ate).getTime() > Date.now() : false, aceita: !!d.aceite, visita: d.visita?.data ? `${d.visita.data}${d.visita.horario ? " às " + d.visita.horario : ""}` : null,
       }; }) });
     }
 

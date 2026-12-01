@@ -214,7 +214,7 @@ export default function EditorSolar({ dados, proposta, preenchido, modo = "propo
                 </div>
                 {d.aceite && <Banner tipo="ok">Aceita pelo cliente em {dataHoraBR(d.aceite.em)}{d.aceite.pagamento ? ` · ${d.aceite.pagamento}` : ""}{d.aceite.prazo ? ` em ${d.aceite.prazo}x` : ""}.</Banner>}
                 {d.recusa && <Banner tipo="warn">Recusada em {dataHoraBR(d.recusa.em)}: {d.recusa.motivo}</Banner>}
-                {d.visita && <Banner tipo="info">Visita técnica pedida{d.visita.data ? ` para ${d.visita.data}` : ""}{d.visita.endereco ? ` · ${d.visita.endereco}` : ""}{d.visita.obs ? ` · ${d.visita.obs}` : ""}</Banner>}
+                {d.visita && <Banner tipo="info">Visita técnica pedida{d.visita.data ? ` para ${d.visita.data}` : ""}{d.visita.horario ? ` às ${d.visita.horario}` : ""}{d.visita.nome ? ` · ${d.visita.nome}` : ""}{d.visita.endereco ? ` · ${d.visita.endereco}` : ""}{d.visita.obs ? ` · ${d.visita.obs}` : ""}</Banner>}
                 <button onClick={excluir} style={{ alignSelf: "flex-start", border: 0, background: "none", color: "#B91C1C", fontSize: 12.5, fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 6, padding: 0 }}><Icone nome="lixeira" tamanho={14} /> Excluir proposta</button>
               </>
             )}

@@ -490,7 +490,7 @@ export type DadosSolar = {
   visualizado_em?: string;
   aceite?: { em: string; pagamento?: string; prazo?: number | null; por?: string; nome?: string; cpf?: string; endereco?: string; cep?: string; nascimento?: string; email?: string; analise_credito?: boolean };
   recusa?: { em: string; motivo: string; por?: string };
-  visita?: { pedida_em: string; data?: string; endereco?: string; obs?: string };
+  visita?: { pedida_em: string; data?: string; horario?: string; nome?: string; endereco?: string; obs?: string };
   documentos?: { em: string; arquivos: string[]; completos: boolean; faltam?: string };
   distribuidora?: string;
   obra?: ObraSolar;
