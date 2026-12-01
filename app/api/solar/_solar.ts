@@ -49,12 +49,32 @@ export async function atualizarSolar(id: number, nota: string, mudar: (d: DadosS
 /** WhatsApps de aviso da empresa (config.solar.dono_whatsapp aceita vários, separados por vírgula). */
 export const numerosAviso = (v: any) => [...new Set(String(v || "").split(/[,;/\n]+/).map((x) => so(x)).filter((x) => x.length >= 10).map((x) => (x.startsWith("55") ? x : "55" + x)))];
 
+const IA_VENDEDOR = /^(vendedora ia|ia|bot|ia_solar)$/i;
+/** Nome do vendedor da proposta: quem criou no CRM ou o consultor que assumiu a conversa; senão, a Ana. */
+export async function nomeVendedorSolar(ws: string, p: any): Promise<string> {
+  const nomeDe = async (v: string) => {
+    if (!v.includes("@")) return v;
+    const { data } = await supabaseServer.from("usuarios_workspace").select("nome").eq("workspace_id", ws).ilike("email", v).limit(1).maybeSingle();
+    return String((data as any)?.nome || v.split("@")[0]);
+  };
+  const v = String(p?.vendedor || "").trim();
+  if (v && !IA_VENDEDOR.test(v)) return nomeDe(v);
+  const tel = so(p?.telefone1);
+  if (tel.length >= 10) {
+    const nums = [...new Set([tel, tel.startsWith("55") ? tel.slice(2) : "55" + tel])];
+    const { data } = await supabaseServer.from("atendimentos").select("atendente,updated_at").eq("workspace_id", ws).in("numero", nums).order("updated_at", { ascending: false }).limit(5);
+    const humano = ((data as any[]) || []).map((a) => String(a.atendente || "").trim()).find((a) => a && !/^(bot|humano|ia)$/i.test(a));
+    if (humano) return nomeDe(humano);
+  }
+  return "Ana (Vendedora IA)";
+}
+
 /** Avisa a empresa no WhatsApp: status, cliente, preço e link. Uma vez por situação
  *  e proposta ("atualizada" avisa sempre que a proposta muda). */
-export async function avisarEmpresaSolar(ws: string, propostaId: number, situacao: "aceite" | "visita" | "recusa" | "nova" | "atualizada", detalhe = "") {
+export async function avisarEmpresaSolar(ws: string, propostaId: number, situacao: "aceite" | "visita" | "recusa" | "nova" | "atualizada" | "documentos", detalhe = "") {
   try {
     const [{ data: p }, { cfg }] = await Promise.all([
-      supabaseServer.from("proposta").select("id,nome,telefone1,cidade,estado,endereco,valor_plano,status_venda,dados_customizados").eq("workspace_id", ws).eq("id", propostaId).maybeSingle(),
+      supabaseServer.from("proposta").select("id,nome,telefone1,cidade,estado,endereco,valor_plano,status_venda,vendedor,dados_customizados").eq("workspace_id", ws).eq("id", propostaId).maybeSingle(),
       lerConfigSolar(ws),
     ]);
     if (!p) return { ok: false, motivo: "proposta não encontrada" };
@@ -71,16 +91,20 @@ export async function avisarEmpresaSolar(ws: string, propostaId: number, situaca
       recusa: `❌ *Proposta recusada — ${num}*\nStatus: *recusada*`,
       nova: `☀️ *PROPOSTA ENVIADA — ${num}*\nStatus: *enviada ao cliente*`,
       atualizada: `🔄 *PROPOSTA ATUALIZADA E REENVIADA — ${num}*\nStatus: *enviada ao cliente*`,
+      documentos: `📎 *DOCUMENTOS DO CLIENTE — ${num}*\nStatus: *documentos recebidos* (os arquivos foram enviados aqui logo acima; o atendimento foi passado para a equipe)`,
     }[situacao];
     const preco = Number(x.valor_plano) || r?.preco || 0;
+    const vendedor = await nomeVendedorSolar(ws, x).catch(() => "");
     const texto = [
       cabeca,
+      vendedor ? `🧑‍💼 Vendedor: *${vendedor}*` : "",
       `👤 Cliente: *${x.nome || "-"}*${x.telefone1 ? `\n📱 ${x.telefone1}` : ""}${x.cidade ? `\n📍 ${[x.endereco, x.cidade, x.estado].filter(Boolean).join(", ")}` : ""}`,
       `💰 Preço: *${brl(preco)}*${r?.preco_de && r.preco_de > preco ? ` (de ${brl(r.preco_de)})` : ""}`,
       r ? `☀️ ${kwpTxt(r.kwp)} · ${r.paineis} placas · ${r.consumo_kwh} kWh/mês\nEconomia de ${brl(r.economia_mes)}/mês` : "",
       d.aceite?.pagamento ? `💳 Pagamento: ${d.aceite.pagamento}${d.aceite.prazo ? ` em ${d.aceite.prazo}x` : ""}` : "",
       detalhe,
-      d.canal === "whatsapp_ia" ? "🤖 Atendido pela Ana (Vendedora IA) no WhatsApp." : "",
+      d.canal === "whatsapp_ia" && vendedor.startsWith("Ana") ? "🤖 Atendido pela Ana (Vendedora IA) no WhatsApp." : "",
+      r?.deslocamento ? `🚚 Deslocamento: ${r.deslocamento.km} km até ${r.deslocamento.cidade} (só ida) = ${brl(r.deslocamento.valor)} (já no preço)` : "",
       d.token ? `🔗 Proposta: ${linkSolar(d.token, origemSolar(ws, ORIGEM))}` : "",
     ].filter(Boolean).join("\n\n");
     let ok = false, motivo = "";

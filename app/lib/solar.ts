@@ -84,6 +84,10 @@ export type ConfigSolar = {
   prazos_financiamento: number[];// meses
   /** Parcela do banco por R$ 1 financiado, por prazo (ex.: {"72": 0.03927}). Já inclui tarifa, IOF e seguros; tem prioridade sobre a taxa. */
   coef_financiamento?: Record<string, number>;
+  /** Deslocamento: R$ por km rodado (só ida) para obras fora das cidades da lista. 0 = não cobra. */
+  deslocamento_valor_km?: number;
+  deslocamento_cidades?: string[];   // cidades sem custo (ex.: Goiânia, Aparecida de Goiânia…)
+  deslocamento_origem?: string;      // ponto de partida para medir a distância (ex.: "Goiânia, GO")
   entrada_pct: number;           // % de entrada sugerida (0 = sem entrada)
   parcelas_cartao: number;       // até N vezes no cartão
   prazo_instalacao: string;      // texto
@@ -212,7 +216,17 @@ export type EntradaSolar = {
   desconto?: number;         // R$ de desconto no preço
   preco_manual?: number;     // preço final digitado (substitui a tabela)
   inversor_tipo?: "string" | "micro"; // escolha da proposta (padrão: o dos ajustes)
+  distancia_km?: number;     // km da base até a obra (só ida), para o custo de deslocamento
 };
+
+/** Cidades sem custo de deslocamento (comparação sem acento e sem maiúscula). */
+export const semAcento = (s: any) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+export function cidadeSemDeslocamento(cfg: ConfigSolar, cidade?: string | null) {
+  const c = semAcento(cidade);
+  if (!c) return true;
+  const lista = (cfg.deslocamento_cidades || []).map(semAcento).filter(Boolean);
+  return lista.some((x) => c === x || c.startsWith(x + " ") || x.startsWith(c + " de ") || c.replace(/ de goias$/, "") === x.replace(/ de goias$/, ""));
+}
 
 export type Parcela = { meses: number; valor: number };
 export type ParcelaCartao = { meses: number; valor: number; total: number; acrescimo_pct: number };
@@ -239,6 +253,7 @@ export type ResultadoSolar = {
   arvores?: number;                  // árvores equivalentes
   linha?: string;                    // id da linha de equipamento usada ("" = principal)
   linha_nome?: string;
+  deslocamento?: { km: number; valor_km: number; valor: number; cidade: string } | null;
   equip?: { painel_marca: string; painel_garantia: string; inversor_marca: string; inversor_garantia: string; painel_area_m2: number };
 };
 
@@ -333,7 +348,10 @@ export function calcularSolar(e: EntradaSolar, cfgBase: ConfigSolar): ResultadoS
   precoTabela = r2(precoTabela);
   const adicional = r2(precoTabela * (n(cfg.adicional_telhado?.[e.telhado || ""]) / 100));
   const desconto = Math.max(0, n(e.desconto));
-  const preco = n(e.preco_manual) > 0 ? r2(n(e.preco_manual)) : Math.max(0, r2(precoTabela + adicional - desconto));
+  // Deslocamento: fora das cidades atendidas sem custo, R$/km rodado (só a ida).
+  const valorKm = n(cfg.deslocamento_valor_km), km = Math.round(n(e.distancia_km));
+  const deslocamento = valorKm > 0 && km > 0 && !cidadeSemDeslocamento(cfg, e.cidade) ? { km, valor_km: valorKm, valor: r2(km * valorKm), cidade: String(e.cidade || "") } : null;
+  const preco = n(e.preco_manual) > 0 ? r2(n(e.preco_manual)) : Math.max(0, r2(precoTabela + adicional - desconto + (deslocamento?.valor || 0)));
   if (precoDe && precoDe <= preco) precoDe = 0;
   const campanhaAtiva = !!cfg.campanha?.nome && (!cfg.campanha.ate || new Date(`${cfg.campanha.ate}T23:59:59-03:00`).getTime() >= Date.now());
 
@@ -379,6 +397,7 @@ export function calcularSolar(e: EntradaSolar, cfgBase: ConfigSolar): ResultadoS
     "Cabos, conectores, string box e proteções elétricas",
     "Projeto, ART e homologação na concessionária",
     "Instalação completa e monitoramento pelo aplicativo",
+    ...(deslocamento ? [`Deslocamento da equipe até ${deslocamento.cidade}: ${deslocamento.km} km (só ida) × ${deslocamento.valor_km.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} = ${deslocamento.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`] : []),
   ];
   // Fator médio da rede brasileira (~0,0817 tCO₂/MWh) e ~7 árvores por tonelada.
   const co2 = r2((geracao * 12 * 25 * 0.0817) / 1000);
@@ -393,7 +412,7 @@ export function calcularSolar(e: EntradaSolar, cfgBase: ConfigSolar): ResultadoS
     inversor_tipo: tipoInv, preco_de: precoDe ? r2(precoDe) : 0, campanha: campanhaAtiva ? cfg.campanha.nome : "",
     cartoes, cartao_entrada: entCartao, anos, conta_25_sem: Math.round(sem25), conta_25_com: Math.round(com25),
     co2_ton_25: co2, arvores: Math.round(co2 * 7),
-    linha: linhaOk ? e.linha : "", linha_nome: cfg.linha_nome || "",
+    linha: linhaOk ? e.linha : "", linha_nome: cfg.linha_nome || "", deslocamento,
     equip: { painel_marca: cfg.painel_marca, painel_garantia: cfg.painel_garantia, inversor_marca: cfg.inversor_marca, inversor_garantia: cfg.inversor_garantia, painel_area_m2: n(cfg.painel_area_m2) },
   };
 }
@@ -472,6 +491,7 @@ export type DadosSolar = {
   aceite?: { em: string; pagamento?: string; prazo?: number | null; por?: string; nome?: string; cpf?: string; endereco?: string; cep?: string; nascimento?: string; email?: string; analise_credito?: boolean };
   recusa?: { em: string; motivo: string; por?: string };
   visita?: { pedida_em: string; data?: string; endereco?: string; obs?: string };
+  documentos?: { em: string; arquivos: string[]; completos: boolean; faltam?: string };
   distribuidora?: string;
   obra?: ObraSolar;
   observacoes?: string;

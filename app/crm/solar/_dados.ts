@@ -142,6 +142,13 @@ export async function gerarLinkSolar(wsId: string, p: PropostaSolar, cfg: Config
     updated_at: new Date().toISOString(),
   }).eq("workspace_id", wsId).eq("id", p.id);
   if (error) throw error;
+  // Proposta feita no CRM: avisa a empresa no WhatsApp (com o nome do vendedor). As da Ana já avisam sozinhas.
+  if (d.canal !== "whatsapp_ia") {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.access_token) await fetch("/api/solar/avisar", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify({ workspaceId: wsId, proposta_id: p.id }) });
+    } catch {}
+  }
   return token;
 }
 

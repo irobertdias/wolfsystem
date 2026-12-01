@@ -70,6 +70,9 @@ export default function ConfigSolarTela({ dados }: any) {
       faixas: c.faixas.map((f) => ({ ate_kwp: n(f.ate_kwp), preco_wp: n(f.preco_wp) })).filter((f) => f.ate_kwp > 0 && f.preco_wp > 0).sort((a, b) => a.ate_kwp - b.ate_kwp),
       adicional_telhado: Object.fromEntries(Object.entries(c.adicional_telhado).map(([k, v]) => [k, n(v)])),
       prazos_financiamento: prazosLista,
+      deslocamento_valor_km: n(c.deslocamento_valor_km),
+      deslocamento_origem: String(c.deslocamento_origem || "").trim(),
+      deslocamento_cidades: (Array.isArray(c.deslocamento_cidades) ? c.deslocamento_cidades : String(c.deslocamento_cidades || "").split(/[,;\n]+/)).map((x) => String(x).trim()).filter(Boolean),
       coef_financiamento: Object.fromEntries(prazosLista.filter((m) => n(coefTxt[String(m)]) > 0).map((m) => [String(m), n(coefTxt[String(m)]) / 10000])),
       kits: limparKits(c.kits),
       linhas: (c.linhas || []).map((l) => ({
@@ -219,6 +222,12 @@ export default function ConfigSolarTela({ dados }: any) {
               </>
             )}
             <Field label="Entrada sugerida no financiamento (%)"><input style={inputSm} inputMode="decimal" {...num("entrada_pct")} /></Field>
+            <b style={{ fontSize: 13 }}>Deslocamento da equipe (cobrado fora das cidades abaixo)</b>
+            <Row>
+              <Field label="R$ por km rodado (só ida) · 0 = não cobra" flex="1 1 160px"><input style={inputSm} inputMode="decimal" {...num("deslocamento_valor_km")} /></Field>
+              <Field label="Saída da equipe (cidade, UF)" flex="1 1 200px"><input style={inputSm} value={c.deslocamento_origem || ""} onChange={(e) => set({ deslocamento_origem: e.target.value })} placeholder="Goiânia, GO" /></Field>
+            </Row>
+            <Field label="Cidades sem custo de deslocamento (separadas por vírgula)"><input style={inputSm} value={Array.isArray(c.deslocamento_cidades) ? c.deslocamento_cidades.join(", ") : String(c.deslocamento_cidades || "")} onChange={(e) => set({ deslocamento_cidades: e.target.value as any })} placeholder="Goiânia, Aparecida de Goiânia, Trindade, Goianira, Senador Canedo" /></Field>
             <b style={{ fontSize: 13 }}>Cartão de crédito (acréscimo total sobre o preço à vista)</b>
             {(c.cartao_opcoes || []).map((o, i) => (
               <Row key={i}>

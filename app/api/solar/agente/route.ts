@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual, randomBytes } from "crypto";
 import { supabaseServer, segredoInternoWolf } from "../../_auth";
-import { calcularSolar, resumoSolarTexto, brl, kwpTxt, anosTxt, etapaSolar, linhasSolar, origemSolar, HSP_UF, TELHADOS, type EntradaSolar, type ConfigSolar } from "../../../lib/solar";
+import { distanciaKm } from "../../../lib/solar-distancia";
+import { cidadeSemDeslocamento, calcularSolar, resumoSolarTexto, brl, kwpTxt, anosTxt, etapaSolar, linhasSolar, origemSolar, HSP_UF, TELHADOS, type EntradaSolar, type ConfigSolar } from "../../../lib/solar";
 import { lerConfigSolar, vendedorIALiberado, dadosSolar, atualizarSolar, avisarEmpresaSolar, linkSolar, so } from "../_solar";
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -40,8 +41,18 @@ function entradaDe(b: any): EntradaSolar {
     ligacao: ["mono", "bi", "tri"].includes(b.ligacao) ? b.ligacao : undefined,
     telhado: TELHADOS.some((t) => t.key === b.telhado) ? b.telhado : undefined,
     aumento_pct: Number(b.aumento_pct) || undefined,
+    distancia_km: Math.round(Number(b.distancia_km) || 0) || undefined,
     inversor_tipo: b.inversor_tipo === "micro" || b.inversor_tipo === "string" ? b.inversor_tipo : undefined,
   };
+}
+
+/** Fora das cidades sem custo: mede a distância (só ida) para cobrar o deslocamento. */
+async function comDeslocamento(cfg: ConfigSolar, e: EntradaSolar, b: any): Promise<EntradaSolar & { distancia_erro?: boolean }> {
+  if (!(Number(cfg.deslocamento_valor_km) > 0) || !e.cidade || cidadeSemDeslocamento(cfg, e.cidade)) return e;
+  const informado = Math.round(Number(b.distancia_km) || 0);
+  if (informado > 0) return { ...e, distancia_km: informado };
+  const km = await distanciaKm(cfg.deslocamento_origem || "Goiânia, GO", e.cidade, e.uf || cfg.uf_padrao);
+  return km ? { ...e, distancia_km: km } : { ...e, distancia_erro: true };
 }
 
 /** Aceita o id ou o nome da linha (a IA pode mandar "DEYE" ou "Linha Growatt"). */
@@ -64,6 +75,7 @@ function resumoIA(r: ReturnType<typeof calcularSolar>) {
     tipo_inversor: r.inversor_tipo === "micro" ? "microinversor" : "inversor central",
     linha: r.linha_nome || null, marca_modulo: r.equip?.painel_marca || null, marca_inversor: r.equip?.inversor_marca || null,
     itens: r.itens, texto_whatsapp: resumoSolarTexto(r),
+    deslocamento: r.deslocamento ? `já incluso no investimento: ${r.deslocamento.km} km até ${r.deslocamento.cidade} (só ida) × ${brl(r.deslocamento.valor_km)} = ${brl(r.deslocamento.valor)}` : null,
   };
 }
 
@@ -97,16 +109,17 @@ export async function POST(request: NextRequest) {
         microinversor: cfg.inversor_tipo === "micro" ? "padrão" : `opcional, cerca de ${cfg.adicional_micro_pct}% a mais`,
         tarifa_padrao: cfg.tarifa_padrao, uf_padrao: cfg.uf_padrao, condicoes: cfg.observacoes, validade_minutos: cfg.validade_minutos, instrucoes: cfg.instrucoes_ia,
         telhados: TELHADOS.map((t) => t.key),
+        deslocamento: Number(cfg.deslocamento_valor_km) > 0 ? `Obras fora de ${(cfg.deslocamento_cidades || []).join(", ") || "da região"} pagam deslocamento de ${brl(Number(cfg.deslocamento_valor_km))} por km rodado (só a ida), já somado no investimento. Sempre mande a cidade da obra no simular/enviar_proposta.` : null,
         // Marcas/linhas de equipamento: mande "linha" (id ou nome) no simular/enviar_proposta; sem linha = a primeira.
         linhas: linhasSolar(cfg).map((l, i) => ({ linha: l.id || "principal", nome: l.nome, modulo: `${l.painel_marca} ${l.painel_w} W`, inversor: l.inversor_marca, padrao: i === 0 })),
       });
     }
 
     if (acao === "simular") {
-      const e = { ...entradaDe(b), linha: linhaDe(cfg, b.linha) };
+      const e = await comDeslocamento(cfg, { ...entradaDe(b), linha: linhaDe(cfg, b.linha) }, b);
       if (!e.consumo_kwh && !e.conta_valor) return NextResponse.json({ ok: false, erro: "Preciso do consumo médio em kWh ou do valor médio da conta de luz." });
       const r = calcularSolar(e, cfg);
-      return NextResponse.json({ ok: true, ...resumoIA(r) });
+      return NextResponse.json({ ok: true, ...resumoIA(r), ...(e.distancia_erro ? { aviso_deslocamento: `A cidade ${e.cidade} fica fora da região sem custo de deslocamento, mas não consegui medir a distância. Pergunte a cidade certa (e o estado) ou mande distancia_km.` } : {}) });
     }
 
     if (acao === "enviar_proposta") {
@@ -115,7 +128,10 @@ export async function POST(request: NextRequest) {
       const c = b.cliente || {};
       const tel = fones(c.telefone)[0] || so(c.telefone);
       if (!tel) return NextResponse.json({ ok: false, erro: "telefone do cliente obrigatório" });
-      const r = calcularSolar({ ...e, uf: e.uf || String(c.uf || "").toUpperCase() || undefined }, cfg);
+      const eDesl = await comDeslocamento(cfg, { ...e, cidade: e.cidade || (c.cidade ? String(c.cidade).slice(0, 80) : undefined), uf: e.uf || String(c.uf || "").toUpperCase().slice(0, 2) || undefined }, b);
+      delete (eDesl as any).distancia_erro;
+      Object.assign(e, eDesl);
+      const r = calcularSolar(e, cfg);
       // Com campanha ativa, a proposta vale até o último dia da campanha (23h59 de Brasília).
       const fimCampanha = cfg.campanha?.ate && /^\d{4}-\d{2}-\d{2}$/.test(cfg.campanha.ate) ? new Date(`${cfg.campanha.ate}T23:59:59-03:00`).getTime() : 0;
       const validade_ate = new Date(fimCampanha > Date.now() ? fimCampanha : Date.now() + Math.max(1, cfg.validade_minutos) * 60000).toISOString();
@@ -177,9 +193,21 @@ export async function POST(request: NextRequest) {
       const ficha = financiamento ? ["🏦 *Financiamento — enviar para análise de crédito*", `Nome: ${nome}`, `CPF: ${cpf}`, `Nascimento: ${nascimento}`, `E-mail: ${email}`, `Endereço: ${endereco}`].join("\n") : "";
       const av = await avisarEmpresaSolar(ws, p.id, "aceite", ficha);
       return NextResponse.json({ ok: true, proposta_id: p.id, numero: dadosSolar(p).numero, empresa_avisada: av.ok,
-        proximo_passo: financiamento
-          ? "Os dados foram enviados para a ANÁLISE DE CRÉDITO do financiamento. A equipe retorna com o resultado da análise. NÃO diga que o financiamento foi aprovado e NÃO prometa visita técnica nem data de instalação: isso só depois da aprovação do crédito."
-          : "A equipe vai entrar em contato para agendar a visita técnica gratuita, conferir o telhado e o padrão de energia, e fechar o contrato." });
+        proximo_passo: (financiamento
+          ? "Os dados foram registrados para a ANÁLISE DE CRÉDITO. NÃO diga que o financiamento foi aprovado e NÃO prometa visita técnica nem data de instalação."
+          : "Pagamento registrado.")
+          + " AGORA PEÇA OS DOCUMENTOS (sem eles o banco não simula o financiamento e a equipe não monta o contrato): RG ou CNH (frente e verso) e o CPF, se não estiver no documento — pode ser foto nítida ou PDF. Peça em uma mensagem curta e simpática. Quando ele mandar, confira se veio tudo e chame documentos_recebidos." });
+    }
+
+    if (acao === "documentos") {
+      const p = alvo(b.proposta_id) || minhas.find((x) => dadosSolar(x).aceite);
+      if (!p) return NextResponse.json({ ok: false, erro: "proposta aceita deste cliente não encontrada" });
+      const arquivos = (Array.isArray(b.arquivos) ? b.arquivos : []).map((x: any) => String(x).slice(0, 120)).slice(0, 20);
+      const faltam = String(b.faltam || "").slice(0, 200), completos = b.completos !== false;
+      await atualizarSolar(p.id, `Documentos ${completos ? "recebidos" : "parciais"} no WhatsApp (${arquivos.length} arquivo${arquivos.length === 1 ? "" : "s"})${faltam ? ` · falta: ${faltam}` : ""}`,
+        (d) => ({ documentos: { em: new Date().toISOString(), arquivos: [...new Set([...(d.documentos?.arquivos || []), ...arquivos])], completos, faltam } }), undefined, { __por: "ia_solar" });
+      const av = await avisarEmpresaSolar(ws, p.id, "documentos", [`${arquivos.length} arquivo(s) enviados pelo cliente`, faltam && `⚠️ Falta: ${faltam}`].filter(Boolean).join("\n"));
+      return NextResponse.json({ ok: true, empresa_avisada: av.ok });
     }
 
     if (acao === "recusar") {

@@ -4,7 +4,7 @@ import { Card, Field, Row, Btn, Banner, inputSm } from "../../financeiro/_sectio
 import Icone from "../../../components/a2/Icone";
 import { supabase } from "../../../lib/supabase";
 import {
-  calcularSolar, linhasSolar, LIGACOES, TELHADOS, UFS, ETAPAS_SOLAR, etapaSolar, brl, brl0, kwpTxt, anosTxt, n,
+  calcularSolar, cidadeSemDeslocamento, linhasSolar, LIGACOES, TELHADOS, UFS, ETAPAS_SOLAR, etapaSolar, brl, brl0, kwpTxt, anosTxt, n,
   type EntradaSolar, type Ligacao,
 } from "../../../lib/solar";
 import {
@@ -30,7 +30,7 @@ export default function EditorSolar({ dados, proposta, preenchido, modo = "propo
   });
   const [f, setF] = useState({
     consumo: txt(e0.consumo_kwh), conta: txt(e0.conta_valor), tarifa: txt(e0.tarifa || cfg.tarifa_padrao), ligacao: (e0.ligacao || "bi") as Ligacao,
-    telhado: e0.telhado || "ceramico", aumento: txt(e0.aumento_pct), paineis: txt(e0.paineis), desconto: txt(e0.desconto), preco_manual: txt(e0.preco_manual),
+    telhado: e0.telhado || "ceramico", aumento: txt(e0.aumento_pct), distancia: txt(e0.distancia_km), paineis: txt(e0.paineis), desconto: txt(e0.desconto), preco_manual: txt(e0.preco_manual),
     inversor_tipo: (e0.inversor_tipo || cfg.inversor_tipo || "string") as "string" | "micro",
     linha: e0.linha && (cfg.linhas || []).some((l: any) => l.id === e0.linha) ? e0.linha : "",
   });
@@ -48,6 +48,7 @@ export default function EditorSolar({ dados, proposta, preenchido, modo = "propo
     paineis: n(f.paineis) || undefined, desconto: n(f.desconto) || undefined, preco_manual: n(f.preco_manual) || undefined,
     inversor_tipo: f.inversor_tipo,
     linha: f.linha || undefined,
+    distancia_km: n(f.distancia) || undefined,
   };
   const r = useMemo(() => calcularSolar(entrada, cfg), [JSON.stringify(entrada), cfg]); // eslint-disable-line react-hooks/exhaustive-deps
   const temConsumo = r.consumo_kwh > 0;
@@ -137,6 +138,9 @@ export default function EditorSolar({ dados, proposta, preenchido, modo = "propo
             <Row>
               <Field label="Telhado" flex="2 1 200px"><select style={inputSm} value={f.telhado} onChange={(e) => set("telhado", e.target.value)}>{TELHADOS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select></Field>
               <Field label="Aumento de consumo (%)" flex="1 1 120px"><input style={inputSm} inputMode="decimal" value={f.aumento} onChange={(e) => set("aumento", e.target.value)} placeholder="0" /></Field>
+              {n(cfg.deslocamento_valor_km) > 0 && !cidadeSemDeslocamento(cfg, cli.cidade) && (
+                <Field label={`Distância até a obra (km, só ida) · R$ ${String(cfg.deslocamento_valor_km).replace(".", ",")}/km`} flex="1 1 200px"><input style={inputSm} inputMode="numeric" value={f.distancia} onChange={(e) => set("distancia", e.target.value)} placeholder="0" /></Field>
+              )}
             </Row>
             {linhas.length > 1 && <Field label="Marca (placa e inversor)"><select style={inputSm} value={f.linha} onChange={(e) => set("linha", e.target.value)}>
               {linhas.map((l) => <option key={l.id || "principal"} value={l.id}>{l.nome}{l.painel_w ? ` · ${l.painel_w} W` : ""}</option>)}
