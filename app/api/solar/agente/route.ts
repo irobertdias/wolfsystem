@@ -168,6 +168,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, proposta_id: id, numero, link: linkSolar(token, origem), link_pdf: `${linkSolar(token, origem)}/pdf`, valida_ate: new Date(validade_ate).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }), atualizada: !!existente, ...resumoIA(r) });
     }
 
+    // Aviso interno (agendador do servidor): proposta enviada sem resposta do cliente.
+    if (acao === "sem_resposta") {
+      const id = Number(b.proposta_id);
+      const { data: p } = await supabaseServer.from("proposta").select("id,status_venda,dados_customizados").eq("workspace_id", ws).eq("id", id).maybeSingle();
+      const d = (p as any)?.dados_customizados?.solar;
+      if (!p || !d) return NextResponse.json({ ok: false, erro: "proposta não encontrada" });
+      if (d.aceite || d.recusa || d.dono_avisado?.sem_resposta) return NextResponse.json({ ok: true, motivo: "não precisa avisar" });
+      const desde = d.enviada_em ? new Date(d.enviada_em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+      const av = await avisarEmpresaSolar(ws, id, "sem_resposta", desde ? `Proposta enviada em ${desde} e sem resposta do cliente desde então.` : "");
+      return NextResponse.json(av);
+    }
+
     // As ações abaixo só mexem em propostas do próprio telefone do cliente.
     const minhas = await propostasDoCliente(ws, b.telefone);
     const alvo = (id: any) => minhas.find((p) => p.id === Number(id)) || null;

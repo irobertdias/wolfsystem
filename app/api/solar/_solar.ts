@@ -71,7 +71,7 @@ export async function nomeVendedorSolar(ws: string, p: any): Promise<string> {
 
 /** Avisa a empresa no WhatsApp: status, cliente, preço e link. Uma vez por situação
  *  e proposta ("atualizada" avisa sempre que a proposta muda). */
-export async function avisarEmpresaSolar(ws: string, propostaId: number, situacao: "aceite" | "visita" | "recusa" | "nova" | "atualizada" | "documentos", detalhe = "") {
+export async function avisarEmpresaSolar(ws: string, propostaId: number, situacao: "aceite" | "visita" | "recusa" | "nova" | "atualizada" | "documentos" | "sem_resposta", detalhe = "") {
   try {
     const [{ data: p }, { cfg }] = await Promise.all([
       supabaseServer.from("proposta").select("id,nome,telefone1,cidade,estado,endereco,valor_plano,status_venda,vendedor,dados_customizados").eq("workspace_id", ws).eq("id", propostaId).maybeSingle(),
@@ -91,6 +91,7 @@ export async function avisarEmpresaSolar(ws: string, propostaId: number, situaca
       recusa: `❌ *Proposta recusada — ${num}*\nStatus: *recusada*`,
       nova: `☀️ *PROPOSTA ENVIADA — ${num}*\nStatus: *enviada ao cliente*`,
       atualizada: `🔄 *PROPOSTA ATUALIZADA E REENVIADA — ${num}*\nStatus: *enviada ao cliente*`,
+      sem_resposta: `⏰ *PROPOSTA SEM RESPOSTA — ${num}*\nStatus: *o cliente não respondeu depois da proposta e dos lembretes da Ana* — vale um contato do vendedor`,
       documentos: `📎 *DOCUMENTOS DO CLIENTE — ${num}*\nStatus: *documentos recebidos* (os arquivos foram enviados aqui logo acima; o atendimento foi passado para a equipe)`,
     }[situacao];
     const preco = Number(x.valor_plano) || r?.preco || 0;
