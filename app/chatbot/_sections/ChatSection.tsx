@@ -3,6 +3,7 @@ import { Fragment, useState, useEffect, useLayoutEffect, useRef, type ReactNode 
 import { dataUltimaMensagem, ordenarAtendimentos, capturarPosicaoLista, restaurarPosicaoLista, type PosicaoLista, type OrdemAtendimentos } from "../../lib/ordenacao-atendimentos";
 import { criarIndiceUltimasMensagens } from "../../lib/ultima-mensagem-atendimentos";
 import { deveNotificarAtendimento } from "../../lib/notificacoes-atendimento";
+import { estadoPush, ativarPush, desativarPush, renovarPush, type EstadoPush } from "../../lib/push-cliente";
 import { supabase } from "../../lib/supabase";
 import { chaveMensagem, mesclarHistorico, atualizarRecibo, criarSincronizadorHistorico, type MensagemHistorico } from "../../lib/historico-mensagens";
 import { nomeArquivoAudio, lerRespostaAudio } from "../../lib/audio-envio";
@@ -1033,6 +1034,28 @@ export function ChatSection() {
       else setSomAtivo(true);
     } catch {}
   }, [user?.email]);
+
+  // 📲 Push: notificação no aparelho mesmo com o navegador fechado
+  const [pushEstado, setPushEstado] = useState<EstadoPush>("indisponivel");
+  useEffect(() => {
+    if (!wsId) return;
+    estadoPush().then((e) => { setPushEstado(e); if (e === "ativo") void renovarPush(wsId); }).catch(() => {});
+  }, [wsId]);
+  const alternarPush = async () => {
+    if (!wsId) return;
+    try {
+      if (pushEstado === "ativo") {
+        if (confirm("Desligar as notificações de novas mensagens neste aparelho?")) setPushEstado(await desativarPush(wsId));
+        return;
+      }
+      const e = await ativarPush(wsId);
+      setPushEstado(e);
+      if (e === "ativo") alert("Pronto! Este aparelho vai avisar de novas mensagens e novos leads, mesmo com o navegador fechado. 🔔");
+      else if (e === "iphone_instalar") alert("No iPhone, as notificações só funcionam com o Wolf na tela inicial:\n\n1. No Safari, toque em Compartilhar (quadrado com a seta)\n2. Toque em \"Adicionar à Tela de Início\"\n3. Abra o Wolf pelo ícone novo e toque em 📲 Notificar de novo.");
+      else if (e === "bloqueado") alert("As notificações estão bloqueadas para este site. Libere nas configurações do navegador (cadeado ao lado do endereço → Notificações → Permitir) e tente de novo.");
+      else if (e === "indisponivel") alert("Este navegador não aceita notificações. No celular, use o Chrome (Android) ou o Safari com o Wolf na tela inicial (iPhone).");
+    } catch (err: any) { alert("Não foi possível ativar as notificações: " + (err?.message || err)); }
+  };
 
   // Toggle do som — também salva no localStorage
   const toggleSom = () => {
@@ -2933,6 +2956,11 @@ export function ChatSection() {
         <div style={{ padding: isMobile ? "14px 14px 10px 58px" : "18px 16px 10px", background: tema.sidebarBg, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <h1 style={{ margin: 0, marginRight: "auto", fontSize: 22, fontWeight: 800, letterSpacing: "-.01em", color: "#0F172A" }}>Conversas</h1>
+          {/* 📲 Notificação no celular/computador mesmo com o navegador fechado (push) */}
+          <button onClick={alternarPush} title={pushEstado === "ativo" ? "Notificações no aparelho ligadas (clique para desligar)" : "Receber notificação de novas mensagens neste aparelho, mesmo com o navegador fechado"}
+            style={{ height: 36, borderRadius: 11, background: pushEstado === "ativo" ? "var(--w-50)" : "#FFFFFF", border: "none", boxShadow: "0 1px 2px rgba(16,24,40,.06), inset 0 0 0 1px #EEF2F1", color: pushEstado === "ativo" ? "var(--w-600)" : "#64748B", cursor: "pointer", padding: "0 10px", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 800, whiteSpace: "nowrap" }}>
+            <span style={{ fontSize: 15 }}>📲</span>{pushEstado === "ativo" ? "" : "Notificar"}
+          </button>
           {/* 🔔 Toggle de som das notificações — preferência salva no localStorage por usuário */}
           <button onClick={toggleSom} title={somAtivo ? "Som ligado (clique pra silenciar)" : "Som silenciado (clique pra ativar)"}
             style={{ width: 36, height: 36, borderRadius: 11, background: somAtivo ? "var(--w-50)" : "#FFFFFF", border: "none", boxShadow: "0 1px 2px rgba(16,24,40,.06), inset 0 0 0 1px #EEF2F1", color: somAtivo ? "var(--w-600)" : "#64748B", cursor: "pointer", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", transition: "all 0.15s" }}>
