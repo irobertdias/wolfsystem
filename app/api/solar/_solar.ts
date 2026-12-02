@@ -55,18 +55,26 @@ export async function nomeVendedorSolar(ws: string, p: any): Promise<string> {
   const nomeDe = async (v: string) => {
     if (!v.includes("@")) return v;
     const { data } = await supabaseServer.from("usuarios_workspace").select("nome").eq("workspace_id", ws).ilike("email", v).limit(1).maybeSingle();
-    return String((data as any)?.nome || v.split("@")[0]);
+    if ((data as any)?.nome) return String((data as any).nome);
+    const { data: w } = await supabaseServer.from("workspaces").select("owner_email").eq("username", ws).maybeSingle();
+    if ((w as any)?.owner_email && String((w as any).owner_email).toLowerCase() === v.toLowerCase()) return `Administrador (${v})`;
+    return v;
   };
-  const v = String(p?.vendedor || "").trim();
-  if (v && !IA_VENDEDOR.test(v)) return nomeDe(v);
-  const tel = so(p?.telefone1);
+  // 1º quem está com o lead agora (o atendente humano da conversa do número, com ou sem o 9)
+  let tel = so(p?.telefone1);
+  if (tel.startsWith("55") && tel.length >= 12) tel = tel.slice(2);
   if (tel.length >= 10) {
-    const nums = [...new Set([tel, tel.startsWith("55") ? tel.slice(2) : "55" + tel])];
-    const { data } = await supabaseServer.from("atendimentos").select("atendente,updated_at").eq("workspace_id", ws).in("numero", nums).order("updated_at", { ascending: false }).limit(5);
-    const humano = ((data as any[]) || []).map((a) => String(a.atendente || "").trim()).find((a) => a && !/^(bot|humano|ia)$/i.test(a));
+    const ddd = tel.slice(0, 2), fim8 = tel.slice(-8);
+    const { data } = await supabaseServer.from("atendimentos").select("numero,atendente,updated_at").eq("workspace_id", ws).like("numero", `%${fim8}`).order("updated_at", { ascending: false }).limit(10);
+    const humano = ((data as any[]) || [])
+      .filter((a) => { let n = so(a.numero); if (n.startsWith("55") && n.length >= 12) n = n.slice(2); return n.slice(0, 2) === ddd; })
+      .map((a) => String(a.atendente || "").trim()).find((a) => a && !/^(bot|humano|ia)$/i.test(a));
     if (humano) return nomeDe(humano);
   }
-  return "Ana (Vendedora IA)";
+  // 2º quem fez a proposta no CRM; 3º a Ana
+  const v = String(p?.vendedor || "").trim();
+  if (v && !IA_VENDEDOR.test(v)) return nomeDe(v);
+  return "Ana (Vendedora IA) — nenhum vendedor pegou o lead ainda";
 }
 
 /** Avisa a empresa no WhatsApp: status, cliente, preço e link. Uma vez por situação
@@ -91,7 +99,7 @@ export async function avisarEmpresaSolar(ws: string, propostaId: number, situaca
       recusa: `❌ *Proposta recusada — ${num}*\nStatus: *recusada*`,
       nova: `☀️ *PROPOSTA ENVIADA — ${num}*\nStatus: *enviada ao cliente*`,
       atualizada: `🔄 *PROPOSTA ATUALIZADA E REENVIADA — ${num}*\nStatus: *enviada ao cliente*`,
-      sem_resposta: `⏰ *PROPOSTA SEM RESPOSTA — ${num}*\nStatus: *o cliente não respondeu depois da proposta e dos lembretes da Ana* — vale um contato do vendedor`,
+      sem_resposta: `⏰ *PROPOSTA SEM RESPOSTA — ${num}*\nStatus: *o cliente não respondeu depois da proposta${d.canal === "whatsapp_ia" ? " e dos lembretes da Ana" : ""}* — o vendedor abaixo precisa entrar em contato`,
       documentos: `📎 *DOCUMENTOS DO CLIENTE — ${num}*\nStatus: *documentos recebidos* (os arquivos foram enviados aqui logo acima; o atendimento foi passado para a equipe)`,
     }[situacao];
     const preco = Number(x.valor_plano) || r?.preco || 0;
