@@ -1446,6 +1446,11 @@ export function ChatSection() {
         : [];
     }
 
+    // Mostra a lista na hora; a última mensagem de cada conversa chega logo depois (antes esperava tudo: ~20 s).
+    if (listaFinal.some(a => !indiceAtual.indice.jaCarregou(a))) {
+      const provisoria = indiceAtual.indice.provisorio(listaFinal);
+      setAtendimentos(anterior => mesmaListaAtendimentos(anterior, provisoria) ? anterior : provisoria);
+    }
     try {
       const atualizados = await indiceAtual.indice.carregar(listaFinal);
       if (indiceMensagensRef.current !== indiceAtual) return;

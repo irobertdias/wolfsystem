@@ -22,6 +22,11 @@ export function criarIndiceUltimasMensagens(banco: any, workspaceId: string) {
     const m = ultimas.get(chave(a));
     return { ...a, ultima_mensagem_em: m?.created_at || null, ...(m ? { mensagem: m.mensagem } : {}) };
   });
+  /** Para mostrar a lista na hora: usa o que já se sabe e, para o resto, a hora de atualização da conversa. */
+  const provisorio = <T extends Conversa & { updated_at?: string | null; ultima_mensagem_em?: string | null }>(lista: T[]) => lista.map(a => {
+    const m = ultimas.get(chave(a));
+    return m ? { ...a, ultima_mensagem_em: m.created_at, mensagem: m.mensagem } : { ...a, ultima_mensagem_em: a.ultima_mensagem_em || a.updated_at || a.created_at };
+  });
   const carregar = <T extends Conversa>(lista: T[]): Promise<Array<T & { ultima_mensagem_em: string | null; mensagem?: string }>> => {
     const trabalho = fila.catch(() => {}).then(async () => {
       if (!desde) {
@@ -31,10 +36,14 @@ export function criarIndiceUltimasMensagens(banco: any, workspaceId: string) {
       }
       const faltantes = lista.filter(a => !carregadas.has(chave(a)));
       const canais = [...new Set(faltantes.map(a => a.canal_id ?? null))];
+      // Lotes de 100 números por canal, consultados 6 de cada vez (antes era um por um: ~20 s em 2 mil conversas).
+      const lotes: { canal: number | null; numeros: string[] }[] = [];
       for (const canal of canais) {
         const numeros = [...new Set(faltantes.filter(a => (a.canal_id ?? null) === canal).map(a => a.numero))];
-        for (let i = 0; i < numeros.length; i += 100) {
-          let pendentes = numeros.slice(i, i + 100);
+        for (let i = 0; i < numeros.length; i += 100) lotes.push({ canal, numeros: numeros.slice(i, i + 100) });
+      }
+      const carregarLote = async ({ canal, numeros }: { canal: number | null; numeros: string[] }) => {
+          let pendentes = numeros;
           while (pendentes.length) {
             let q = consulta().in("numero", pendentes);
             q = canal === null ? q.is("canal_id", null) : q.eq("canal_id", canal);
@@ -53,8 +62,11 @@ export function criarIndiceUltimasMensagens(banco: any, workspaceId: string) {
             if (restantes.length === pendentes.length) throw new Error("Não foi possível carregar a última mensagem das conversas.");
             pendentes = restantes;
           }
-        }
-      }
+      };
+      let proximo = 0;
+      await Promise.all(Array.from({ length: Math.min(6, lotes.length) }, async () => {
+        while (proximo < lotes.length) await carregarLote(lotes[proximo++]);
+      }));
       const corte = new Date(Date.parse(desde!) - 60_000).toISOString();
       let inicio = 0;
       let maisRecente = desde!;
@@ -76,5 +88,5 @@ export function criarIndiceUltimasMensagens(banco: any, workspaceId: string) {
     fila = trabalho;
     return trabalho;
   };
-  return { carregar, registrar, aplicar };
+  return { carregar, registrar, aplicar, provisorio, jaCarregou: (a: { numero: string; canal_id?: number | null }) => carregadas.has(chave(a)) };
 }
