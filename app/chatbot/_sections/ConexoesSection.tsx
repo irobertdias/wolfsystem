@@ -151,6 +151,7 @@ export function ConexoesSection() {
 
   const [apiKeyTocada, setApiKeyTocada] = useState(false);
   const [tokenTocado, setTokenTocado] = useState(false);
+  const [mostrarToken, setMostrarToken] = useState(false);
 
   const wsIdsRef = useRef<string[]>([]);
 
@@ -562,8 +563,8 @@ export function ConexoesSection() {
     setEditandoId(c.id);
     // 👥 deriva a equipe a partir da fila atual do canal (a fila carrega o equipe_id)
     const equipeDaFila = filasBanco.find(f => f.nome === c.fila)?.equipe_id || "";
-    setForm({ nome: c.nome, tipo: c.tipo, phoneNumberId: c.phone_number_id || "", wabaId: c.waba_id || "", token: "", webhookToken: c.webhook_token || "", modo: c.modo, ia: c.ia, apiKey: "", prompt: c.prompt || "", fluxoId: c.fluxo_id == null ? "" : String(c.fluxo_id), equipeId: equipeDaFila, fila: c.fila || "", pararSeAtendente: c.parar_se_atendente, typebot_url: c.typebot_url || "", typebot_msg_invalida: c.typebot_msg_invalida || "", typebot_msg_boas_vindas: c.typebot_msg_boas_vindas || "", modulos: Array.isArray(c.modulos) ? c.modulos : ["chatbot"], iaCrmAtivo: c.ia_crm_ativo === true, iaCrmMapeamento: c.ia_crm_mapeamento && typeof c.ia_crm_mapeamento === "object" ? c.ia_crm_mapeamento : {}, iaCrmCamposObrigatorios: Array.isArray(c.ia_crm_campos_obrigatorios) ? c.ia_crm_campos_obrigatorios : [], iaAgrupamentoMs: Number(c.ia_agrupamento_ms || 3500) });
-    setApiKeyTocada(false); setTokenTocado(false); setWabaTeste(null); setShowModalNovoCanal(true); setShowMenuEngrenagem(null);
+    setForm({ nome: c.nome, tipo: c.tipo, phoneNumberId: c.phone_number_id || "", wabaId: c.waba_id || "", token: c.token_waba || "", webhookToken: c.webhook_token || "", modo: c.modo, ia: c.ia, apiKey: "", prompt: c.prompt || "", fluxoId: c.fluxo_id == null ? "" : String(c.fluxo_id), equipeId: equipeDaFila, fila: c.fila || "", pararSeAtendente: c.parar_se_atendente, typebot_url: c.typebot_url || "", typebot_msg_invalida: c.typebot_msg_invalida || "", typebot_msg_boas_vindas: c.typebot_msg_boas_vindas || "", modulos: Array.isArray(c.modulos) ? c.modulos : ["chatbot"], iaCrmAtivo: c.ia_crm_ativo === true, iaCrmMapeamento: c.ia_crm_mapeamento && typeof c.ia_crm_mapeamento === "object" ? c.ia_crm_mapeamento : {}, iaCrmCamposObrigatorios: Array.isArray(c.ia_crm_campos_obrigatorios) ? c.ia_crm_campos_obrigatorios : [], iaAgrupamentoMs: Number(c.ia_agrupamento_ms || 3500) });
+    setApiKeyTocada(false); setTokenTocado(false); setMostrarToken(false); setWabaTeste(null); setShowModalNovoCanal(true); setShowMenuEngrenagem(null);
     fetchFluxos(); fetchFilas(); fetchEquipes();
   };
 
@@ -1210,7 +1211,11 @@ export function ConexoesSection() {
                   <div style={{ background: "#F7FAF9", borderRadius: 12, padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
                     <div><label style={{ color: "#475569", fontSize: 12.5, display: "block", marginBottom: 4, fontWeight: 600 }}>ID do número de telefone *</label><input placeholder="123456789012345" value={form.phoneNumberId} onChange={e => setForm(p => ({ ...p, phoneNumberId: e.target.value }))} style={IS} /></div>
                     <div><label style={{ color: "#475569", fontSize: 12.5, display: "block", marginBottom: 4, fontWeight: 600 }}>ID da conta WhatsApp Business</label><input placeholder="123456789012345" value={form.wabaId} onChange={e => setForm(p => ({ ...p, wabaId: e.target.value }))} style={IS} /></div>
-                    <div><label style={{ color: "#475569", fontSize: 12.5, display: "block", marginBottom: 4, fontWeight: 600 }}>Token Permanente {editandoId ? "" : "*"}</label><input type="password" placeholder={editandoId ? "Deixe em branco pra manter o token atual" : "EAAxxxxx..."} value={form.token} onChange={e => { setForm(p => ({ ...p, token: e.target.value })); setTokenTocado(true); }} style={IS} /></div>
+                    <div><label style={{ color: "#475569", fontSize: 12.5, display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4, fontWeight: 600 }}>
+                      <span>Token Permanente {editandoId ? "" : "*"}</span>
+                      {form.token && <button type="button" onClick={() => setMostrarToken(v => !v)} style={{ background: "none", border: "none", color: "var(--w-600)", fontSize: 12, fontWeight: 700, cursor: "pointer", padding: 0 }}>{mostrarToken ? "🙈 Esconder" : "👁 Mostrar"}</button>}
+                    </label>
+                    <input type={mostrarToken ? "text" : "password"} autoComplete="off" placeholder={editandoId ? "Nenhum token salvo neste canal" : "EAAxxxxx..."} value={form.token} onChange={e => { setForm(p => ({ ...p, token: e.target.value })); setTokenTocado(true); }} style={{ ...IS, fontFamily: mostrarToken ? "ui-monospace, monospace" : undefined }} /></div>
                     <button onClick={testarWABA} disabled={testandoWABA} style={{ background: testandoWABA ? "var(--w-700)" : "#14B8A615", color: "var(--w-600)", border: "1px solid #14B8A630", borderRadius: 10, padding: 10, fontSize: 13, cursor: testandoWABA ? "wait" : "pointer", fontWeight: 700 }}>{testandoWABA ? "⏳ Verificando..." : "Verificar conexão e integridade"}</button>
                     {wabaTeste && <PainelIntegridadeWaba dados={normalizarIntegridadeWaba(wabaTeste)} titulo="Resultado da verificação" />}
                     {!wabaTeste && editandoId && integridadesWaba[editandoId] && (
