@@ -68,7 +68,8 @@ function promocaoSugerida(cfg: ConfigSolar, e: EntradaSolar, base: ReturnType<ty
   const kits = (l.kits || []).filter((k) => Number(k.paineis) > 0 && Number(k.preco) > 0).sort((a, b) => Number(a.paineis) - Number(b.paineis));
   const geraPorPainel = base.paineis > 0 ? base.geracao_kwh / base.paineis : 0;
   const precisa = geraPorPainel > 0 ? base.alvo_kwh / ((geraPorPainel * (Number(l.painel_w) || base.painel_w)) / base.painel_w) : 0;
-  const kit = kits.find((k) => Number(k.paineis) >= precisa - 0.5);
+  // O menor kit que cobre ~93% ou mais do consumo ("cobre quase tudo" ainda vale a pena pela oferta).
+  const kit = kits.find((k) => Number(k.paineis) >= precisa * 0.93);
   if (!kit || Number(kit.paineis) > Math.max(precisa * 1.45, precisa + 3)) return null;
   const r = calcularSolar({ ...e, linha: l.id, paineis: Number(kit.paineis) }, cfg);
   return {
