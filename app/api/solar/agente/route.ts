@@ -42,6 +42,7 @@ function entradaDe(b: any): EntradaSolar {
     telhado: TELHADOS.some((t) => t.key === b.telhado) ? b.telhado : undefined,
     aumento_pct: Number(b.aumento_pct) || undefined,
     distancia_km: Math.round(Number(b.distancia_km) || 0) || undefined,
+    paineis: Math.round(Number(b.paineis) || 0) > 0 ? Math.min(200, Math.round(Number(b.paineis))) : undefined,
     inversor_tipo: b.inversor_tipo === "micro" || b.inversor_tipo === "string" ? b.inversor_tipo : undefined,
   };
 }
@@ -53,6 +54,30 @@ async function comDeslocamento(cfg: ConfigSolar, e: EntradaSolar, b: any): Promi
   if (informado > 0) return { ...e, distancia_km: informado };
   const km = await distanciaKm(cfg.deslocamento_origem || "Goiânia, GO", e.cidade, e.uf || cfg.uf_padrao);
   return km ? { ...e, distancia_km: km } : { ...e, distancia_erro: true };
+}
+
+/** Linha de promoção (id ou nome com "promo"/"natal"): kits de preço fechado que a IA oferece primeiro. */
+function linhaPromo(cfg: ConfigSolar) {
+  return (cfg.linhas || []).find((l) => /promo|natal|black|oferta/i.test(`${l.id} ${l.nome}`) && (l.kits || []).some((k) => Number(k.paineis) > 0 && Number(k.preco) > 0)) || null;
+}
+
+/** Kit da promoção que atende o consumo do cliente (o menor que cobre; não empurra kit muito maior). */
+function promocaoSugerida(cfg: ConfigSolar, e: EntradaSolar, base: ReturnType<typeof calcularSolar>) {
+  const l = linhaPromo(cfg);
+  if (!l || e.linha === l.id || !(base.alvo_kwh > 0)) return null;
+  const kits = (l.kits || []).filter((k) => Number(k.paineis) > 0 && Number(k.preco) > 0).sort((a, b) => Number(a.paineis) - Number(b.paineis));
+  const geraPorPainel = base.paineis > 0 ? base.geracao_kwh / base.paineis : 0;
+  const precisa = geraPorPainel > 0 ? base.alvo_kwh / ((geraPorPainel * (Number(l.painel_w) || base.painel_w)) / base.painel_w) : 0;
+  const kit = kits.find((k) => Number(k.paineis) >= precisa - 0.5);
+  if (!kit || Number(kit.paineis) > Math.max(precisa * 1.45, precisa + 3)) return null;
+  const r = calcularSolar({ ...e, linha: l.id, paineis: Number(kit.paineis) }, cfg);
+  return {
+    nome: l.nome,
+    kit: `${kit.paineis} painéis ${r.equip?.painel_marca || ""} de ${r.painel_w} W + inversor ${String(kit.inversor_kw || r.inversor_kw).replace(".", ",")} kW ${r.equip?.inversor_marca || ""}`.replace(/\s+/g, " ").trim(),
+    ...resumoIA(r),
+    linha: l.id, paineis: Number(kit.paineis),
+    como_usar: `Ofereça ESTA promoção primeiro (estoque limitado). Para mandar a proposta dela, chame enviar_proposta com linha="${l.id}" e paineis=${kit.paineis}. Só use a tabela normal (sem linha) se o cliente precisar de outro tamanho/padrão.`,
+  };
 }
 
 /** Aceita o id ou o nome da linha (a IA pode mandar "DEYE" ou "Linha Growatt"). */
@@ -112,6 +137,7 @@ export async function POST(request: NextRequest) {
         deslocamento: Number(cfg.deslocamento_valor_km) > 0 ? `Obras fora de ${(cfg.deslocamento_cidades || []).join(", ") || "da região"} pagam deslocamento de ${brl(Number(cfg.deslocamento_valor_km))} por km rodado (só a ida), já somado no investimento. Sempre mande a cidade da obra no simular/enviar_proposta.` : null,
         // Marcas/linhas de equipamento: mande "linha" (id ou nome) no simular/enviar_proposta; sem linha = a primeira.
         linhas: linhasSolar(cfg).map((l, i) => ({ linha: l.id || "principal", nome: l.nome, modulo: `${l.painel_marca} ${l.painel_w} W`, inversor: l.inversor_marca, padrao: i === 0 })),
+        promocao: (() => { const l = linhaPromo(cfg); return l ? { linha: l.id, nome: l.nome, kits: (l.kits || []).map((k) => `${k.paineis} painéis ${l.painel_w || cfg.painel_w} W + inversor ${String(k.inversor_kw).replace(".", ",")} kW: ${brl(Number(k.preco))}`), regra: "Sempre tente fechar primeiro no kit da promoção que atende o consumo (o simular_sistema já devolve qual é em 'promocao'). A tabela normal é para quem precisa de outro tamanho/padrão." } : null; })(),
       });
     }
 
@@ -119,7 +145,8 @@ export async function POST(request: NextRequest) {
       const e = await comDeslocamento(cfg, { ...entradaDe(b), linha: linhaDe(cfg, b.linha) }, b);
       if (!e.consumo_kwh && !e.conta_valor) return NextResponse.json({ ok: false, erro: "Preciso do consumo médio em kWh ou do valor médio da conta de luz." });
       const r = calcularSolar(e, cfg);
-      return NextResponse.json({ ok: true, ...resumoIA(r), ...(e.distancia_erro ? { aviso_deslocamento: `A cidade ${e.cidade} fica fora da região sem custo de deslocamento, mas não consegui medir a distância. Pergunte a cidade certa (e o estado) ou mande distancia_km.` } : {}) });
+      const promocao = promocaoSugerida(cfg, e, r);
+      return NextResponse.json({ ok: true, ...resumoIA(r), ...(promocao ? { promocao } : {}), ...(e.distancia_erro ? { aviso_deslocamento: `A cidade ${e.cidade} fica fora da região sem custo de deslocamento, mas não consegui medir a distância. Pergunte a cidade certa (e o estado) ou mande distancia_km.` } : {}) });
     }
 
     if (acao === "enviar_proposta") {
