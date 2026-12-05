@@ -2,7 +2,7 @@ import { exigirSuporteOpcoesAssinatura } from "../../_opcoes";
 import { validarEmpresaRepresentante } from "../../_empresa";
 import { OPCOES_EMPRESA_AUTOMATICA, assinarEtapaEmpresa, empresaAssinaSozinha } from "../../_autoassinatura";
 import { NextRequest, NextResponse } from "next/server";
-import { autenticarContratos, exigirFranquiaContratos, exigirPermissaoContratos, respostaErroContratos, supabaseContratos } from "../../_auth";
+import { autenticarContratos, exigirContratoVisivel, exigirFranquiaContratos, exigirPermissaoContratos, respostaErroContratos, supabaseContratos } from "../../_auth";
 
 const BACKEND = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_WHATSAPP_URL || "https://api.wolfgyn.com.br";
 
@@ -13,6 +13,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     exigirPermissaoContratos(acesso, "contratos_editar");
     await exigirFranquiaContratos(acesso);
     const { id } = await context.params;
+    await exigirContratoVisivel(acesso, id);
     const propostaId = body.proposta_id ? Number(body.proposta_id) : null;
     if (propostaId) {
       const { data: proposta } = await supabaseContratos.from("proposta").select("id")

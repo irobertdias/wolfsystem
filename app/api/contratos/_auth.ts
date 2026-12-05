@@ -24,7 +24,35 @@ export type AcessoContratos = {
   planoContratos: PlanoContratos;
   limiteMensalContratos: number | null;
   permissoesContratos: Record<string, boolean>;
+  /** Dono, administrador e supervisor veem todos; vendedor só os contratos dele. */
+  veTodos: boolean;
 };
+
+/**
+ * Filtro dos contratos que o usuário pode ver (para `.or(...)`): os que ele criou
+ * e os dos clientes dele no CRM. `null` = vê todos.
+ */
+export async function filtroContratosDoUsuario(acesso: AcessoContratos): Promise<string | null> {
+  if (acesso.veTodos) return null;
+  const { data: eu } = await supabaseContratos.from("usuarios_workspace").select("nome").eq("workspace_id", acesso.workspaceId).ilike("email", acesso.email).limit(1).maybeSingle();
+  const chaves = [acesso.email, String((eu as any)?.nome || "").trim()].filter((v) => v && !/[,()"]/.test(v));
+  const ids: number[] = [];
+  for (const k of chaves) {
+    const { data } = await supabaseContratos.from("proposta").select("id").eq("workspace_id", acesso.workspaceId).ilike("vendedor", k).limit(2000);
+    for (const r of (data as any[]) || []) ids.push(Number(r.id));
+  }
+  const partes = [`criado_por.eq."${acesso.email.replace(/"/g, "")}"`];
+  if (ids.length) partes.push(`proposta_id.in.(${[...new Set(ids)].join(",")})`);
+  return partes.join(",");
+}
+
+/** Barra o acesso a um contrato de outro vendedor. */
+export async function exigirContratoVisivel(acesso: AcessoContratos, sessaoId: string) {
+  const filtro = await filtroContratosDoUsuario(acesso);
+  if (!filtro) return;
+  const { data } = await supabaseContratos.from("assinatura_wolf_sessoes").select("id").eq("workspace_id", acesso.workspaceId).eq("id", sessaoId).or(filtro).maybeSingle();
+  if (!data) throw Object.assign(new Error("Contrato de outro vendedor"), { statusCode: 403 });
+}
 
 async function exigirModuloContratos(workspaceId: string, superAdmin: boolean) {
   if (superAdmin) return { planoContratos: "empresarial" as const, limiteMensalContratos: null };
@@ -73,7 +101,7 @@ export async function autenticarContratos(
     }
     const workspaceId = solicitado && superAdmin ? solicitado : workspaceDono.username;
     const modulo = await exigirModuloContratos(workspaceId, superAdmin);
-    return { workspaceId, email, superAdmin, ...modulo, permissoesContratos: PERMISSOES_CONTRATOS_TOTAIS };
+    return { workspaceId, email, superAdmin, ...modulo, permissoesContratos: PERMISSOES_CONTRATOS_TOTAIS, veTodos: true };
   }
 
   let vinculoQuery = supabaseContratos
@@ -90,7 +118,7 @@ export async function autenticarContratos(
       .from("workspaces").select("username").eq("username", solicitado).maybeSingle();
     if (!workspace) throw Object.assign(new Error("Workspace não encontrado"), { statusCode: 404 });
     const modulo = await exigirModuloContratos(solicitado, true);
-    return { workspaceId: solicitado, email, superAdmin: true, ...modulo, permissoesContratos: PERMISSOES_CONTRATOS_TOTAIS };
+    return { workspaceId: solicitado, email, superAdmin: true, ...modulo, permissoesContratos: PERMISSOES_CONTRATOS_TOTAIS, veTodos: true };
   }
 
   if (!vinculo?.workspace_id) {
@@ -98,9 +126,10 @@ export async function autenticarContratos(
   }
   if (vinculo.perfil === "Administrador") {
     const modulo = await exigirModuloContratos(vinculo.workspace_id, superAdmin);
-    return { workspaceId: vinculo.workspace_id, email, superAdmin, ...modulo, permissoesContratos: PERMISSOES_CONTRATOS_TOTAIS };
+    return { workspaceId: vinculo.workspace_id, email, superAdmin, ...modulo, permissoesContratos: PERMISSOES_CONTRATOS_TOTAIS, veTodos: true };
   }
 
+  const supervisor = vinculo.perfil === "Supervisor";
   let permitido = false;
   let permissoesGrupo: Record<string, boolean> = {};
   if (vinculo.grupo_id) {
@@ -109,11 +138,16 @@ export async function autenticarContratos(
     permissoesGrupo = grupo?.permissoes || {};
     permitido = permissoesGrupo.contratos_acessar === true;
   }
+  // Supervisor acompanha os contratos da equipe (ver, baixar, criar e reenviar).
+  if (supervisor) {
+    permissoesGrupo = { ...permissoesGrupo, contratos_acessar: true, contratos_baixar: true, contratos_criar: true, contratos_reenviar: true };
+    permitido = true;
+  }
   if (!permitido) {
     throw Object.assign(new Error("Sem permissão para acessar Contratos"), { statusCode: 403 });
   }
   const modulo = await exigirModuloContratos(vinculo.workspace_id, superAdmin);
-  return { workspaceId: vinculo.workspace_id, email, superAdmin, ...modulo, permissoesContratos: permissoesGrupo };
+  return { workspaceId: vinculo.workspace_id, email, superAdmin, ...modulo, permissoesContratos: permissoesGrupo, veTodos: supervisor || superAdmin };
 }
 
 export function exigirPermissaoContratos(acesso: AcessoContratos, permissao: PermissaoContratos) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { autenticarContratos, exigirPermissaoContratos, respostaErroContratos } from "../../../../_auth";
+import { autenticarContratos, exigirContratoVisivel, exigirPermissaoContratos, respostaErroContratos } from "../../../../_auth";
 
 const BACKEND = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_WHATSAPP_URL || "https://api.wolfgyn.com.br";
 
@@ -12,6 +12,7 @@ export async function POST(
     const acesso = await autenticarContratos(request, String(body.workspaceId || ""));
     exigirPermissaoContratos(acesso, "contratos_reenviar");
     const { id, signatarioId } = await context.params;
+    await exigirContratoVisivel(acesso, id);
     const response = await fetch(
       `${BACKEND}/assinaturas-wolf/envelopes/admin/${encodeURIComponent(id)}/signatarios/${encodeURIComponent(signatarioId)}/link`,
       {

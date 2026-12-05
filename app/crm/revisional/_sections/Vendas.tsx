@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../lib/supabase";
 import { Page, PageHeader, Stats, Stat, Table, Vazio, Btn, Modal, Field, Row, Pill, Banner, Card, inputSm, tdStyle, C } from "../../financeiro/_sections/_ui";
 import { ETAPAS, etapa, brl, dataBR } from "../_dados";
@@ -71,6 +71,25 @@ export default function Vendas({ dados, ir }: any) {
   const ativas = lista.filter((v) => v.situacao.chave !== "cancelada");
   const pct = Number(cfg.comissao_pct || 0);
 
+  // Selfies do cliente (tiradas na assinatura) — baixadas aos poucos para a foto do cartão.
+  const [fotos, setFotos] = useState<Record<number, string>>({});
+  const [ampliada, setAmpliada] = useState<{ url: string; nome: string } | null>(null);
+  useEffect(() => {
+    let parar = false;
+    const fila = vendas.filter((v) => v.selfie && !fotos[v.id]);
+    const trabalhador = async () => {
+      while (!parar && fila.length) {
+        const v = fila.shift();
+        try { const u = await blobUrl(`/api/revisional/vendas/evidencia?workspace=${encodeURIComponent(ws)}&sessao=${v.selfie.sessao}&signatario=${v.selfie.signatario}&tipo=selfie`); if (!parar) setFotos((x) => ({ ...x, [v.id]: u })); } catch {}
+      }
+    };
+    void Promise.all([trabalhador(), trabalhador(), trabalhador(), trabalhador()]);
+    return () => { parar = true; };
+  }, [vendas, ws]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const contagem = (k: string) => vendas.filter((v) => (!k || v.situacao.chave === k) && (!vendedor || v.vendedor === vendedor)).length;
+  const FILTROS: [string, string][] = [["", "Todas"], ["assinada", "Assinadas"], ["assinando", "Aguardando assinatura"], ["aceita", "Proposta aceita"], ["cancelada", "Canceladas"]];
+
   return (
     <Page>
       <PageHeader icone="💼" titulo="Vendas" subtitulo="Cada cliente que fechou, com proposta, contrato, selfie, documentos e Pré-Venda numa pasta só" acao={<Btn variante="ghost" onClick={() => void carregar()} disabled={carregando}>{carregando ? "Atualizando…" : "↻ Atualizar"}</Btn>} />
@@ -81,44 +100,86 @@ export default function Vendas({ dados, ir }: any) {
         <Stat label={pct ? `Recebido · comissão ${pct}%` : "Honorários recebidos"} valor={brl(ativas.reduce((s, v) => s + (v.recebido || 0), 0))} icone="✅" cor={C.slate} sub={pct ? `comissão ${brl(ativas.reduce((s, v) => s + (v.recebido || 0), 0) * pct / 100)}` : undefined} />
       </Stats>
       {erro && <Banner tipo="warn">{erro}</Banner>}
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar cliente, CPF, telefone ou banco" style={{ ...inputSm, flex: "1 1 260px", width: "auto" }} />
-        <select value={filtro} onChange={(e) => setFiltro(e.target.value)} style={{ ...inputSm, width: 210 }}>
-          <option value="">Todas as situações</option><option value="assinada">Contrato assinado</option><option value="assinando">Aguardando assinatura</option><option value="aceita">Proposta aceita</option><option value="cancelada">Canceladas</option>
-        </select>
-        {gestor && vendedores.length > 1 && <select value={vendedor} onChange={(e) => setVendedor(e.target.value)} style={{ ...inputSm, width: 200 }}><option value="">Todos os vendedores</option>{vendedores.map((v) => <option key={v}>{v}</option>)}</select>}
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ position: "relative", flex: "1 1 280px" }}>
+          <span style={{ position: "absolute", left: 13, top: "50%", transform: "translateY(-50%)", color: "#94A3B8", fontSize: 14 }}>⌕</span>
+          <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar cliente, CPF, telefone ou banco" style={{ ...inputSm, width: "100%", paddingLeft: 34 }} />
+        </div>
+        {gestor && vendedores.length > 1 && <select value={vendedor} onChange={(e) => setVendedor(e.target.value)} style={{ ...inputSm, width: 210 }}><option value="">Todos os vendedores</option>{vendedores.map((v) => <option key={v}>{v}</option>)}</select>}
       </div>
-      <Table cols={[{ label: "Cliente" }, { label: "Vendedor" }, { label: "Banco" }, { label: "Honorários", align: "right" }, ...(pct ? [{ label: "Comissão", align: "right" as const }] : []), { label: "Situação" }, { label: "Andamento" }, { label: "Data" }]}
-        empty={carregando && !vendas.length ? <span style={{ color: "#94A3B8" }}>Carregando…</span> : lista.length === 0 ? <Vazio icone="💼" titulo={vendas.length ? "Nenhuma venda encontrada" : "Nenhuma venda ainda"} sub={vendas.length ? "Mude a busca ou os filtros." : "Quando um cliente aceitar a proposta ou assinar o contrato, a venda aparece aqui sozinha."} /> : undefined}>
-        {lista.map((v) => { const e = etapa(v.etapa); return (
-          <tr key={v.id} style={{ cursor: "pointer" }} onClick={() => setAberta(v.id)}>
-            <td style={tdStyle}>
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <Avatar nome={v.cliente} />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>{v.cliente}{v.tem_selfie && <span title="Selfie registrada na assinatura" style={{ fontSize: 10.5, fontWeight: 800, color: "#047857", background: "#ECFDF5", borderRadius: 999, padding: "2px 7px" }}>SELFIE</span>}</div>
-                  <div style={{ fontSize: 12, color: "#94A3B8" }}>{[v.cpf, v.telefone].filter(Boolean).join(" · ") || "—"}</div>
-                </div>
-              </div>
-            </td>
-            <td style={tdStyle}>{v.vendedor}</td>
-            <td style={tdStyle}>{v.banco || "—"}</td>
-            <td style={{ ...tdStyle, textAlign: "right", fontWeight: 700 }}>{v.honorarios ? brl(v.honorarios) : "—"}</td>
-            {pct ? <td style={{ ...tdStyle, textAlign: "right" }}>{v.recebido ? brl(v.recebido * pct / 100) : "—"}</td> : null}
-            <td style={tdStyle}><Pill texto={v.situacao.label} cor={v.situacao.cor} /></td>
-            <td style={tdStyle}><Pill texto={`${e.icone} ${e.label}`} cor={e.cor} /></td>
-            <td style={{ ...tdStyle, whiteSpace: "nowrap" }}>{dataBR(v.data)}</td>
-          </tr>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        {FILTROS.map(([k, l]) => { const on = filtro === k; return (
+          <button key={k} onClick={() => setFiltro(k)} style={{ border: 0, cursor: "pointer", borderRadius: 999, padding: "7px 13px", fontSize: 12.5, fontWeight: 800, background: on ? "var(--w-600)" : "#FFFFFF", color: on ? "#FFFFFF" : "#475569", boxShadow: on ? "0 6px 14px -8px rgba(5,150,105,.8)" : "0 1px 2px rgba(16,24,40,.06)", display: "inline-flex", gap: 6, alignItems: "center" }}>
+            {l}<span style={{ fontSize: 11, borderRadius: 999, padding: "0 6px", background: on ? "rgba(255,255,255,.22)" : "#F1F5F4", color: on ? "#FFFFFF" : "#64748B" }}>{contagem(k)}</span>
+          </button>
         ); })}
-      </Table>
-      {aberta && <PastaVenda ws={ws} id={aberta} onClose={() => setAberta(null)} onMudou={carregar} ir={ir} />}
+      </div>
+      {carregando && !vendas.length ? <div style={{ color: "#94A3B8", padding: 30, textAlign: "center" }}>Carregando…</div>
+        : lista.length === 0 ? <Vazio icone="💼" titulo={vendas.length ? "Nenhuma venda encontrada" : "Nenhuma venda ainda"} sub={vendas.length ? "Mude a busca ou os filtros." : "Quando um cliente aceitar a proposta ou assinar o contrato, a venda aparece aqui sozinha."} />
+        : <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 14 }}>
+          {lista.map((v) => <CartaoVenda key={v.id} v={v} foto={fotos[v.id]} pct={pct} onAbrir={() => setAberta(v.id)} onFoto={() => fotos[v.id] && setAmpliada({ url: fotos[v.id], nome: v.cliente })} />)}
+        </div>}
+      {aberta && <PastaVenda ws={ws} id={aberta} foto={fotos[aberta]} onClose={() => setAberta(null)} onMudou={carregar} ir={ir} />}
+      {ampliada && (
+        <div onClick={() => setAmpliada(null)} style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(15,23,42,.72)", display: "grid", placeItems: "center", padding: 20, cursor: "zoom-out" }}>
+          <figure style={{ margin: 0, textAlign: "center" }}>
+            <img src={ampliada.url} alt={`Selfie de ${ampliada.nome}`} style={{ maxWidth: "min(92vw, 560px)", maxHeight: "80vh", borderRadius: 18, boxShadow: "0 30px 60px -20px rgba(0,0,0,.6)" }} />
+            <figcaption style={{ color: "#FFFFFF", fontWeight: 700, marginTop: 10, fontSize: 14 }}>Selfie de {ampliada.nome} na assinatura do contrato</figcaption>
+          </figure>
+        </div>
+      )}
     </Page>
+  );
+}
+
+// Cartão de cada venda: a selfie do cliente em destaque, situação e os passos já cumpridos.
+const PASSOS: Record<string, string> = { proposta: "Proposta", contrato: "Contrato", selfie: "Selfie", honorario: "1º honorário" };
+function CartaoVenda({ v, foto, pct, onAbrir, onFoto }: { v: any; foto?: string; pct: number; onAbrir: () => void; onFoto: () => void }) {
+  const e = etapa(v.etapa);
+  const [hover, setHover] = useState(false);
+  return (
+    <div onClick={onAbrir} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+      style={{ background: "#FFFFFF", borderRadius: 18, padding: 16, cursor: "pointer", display: "flex", flexDirection: "column", gap: 12, transition: "transform .15s, box-shadow .15s", transform: hover ? "translateY(-2px)" : "none", boxShadow: hover ? "0 2px 4px rgba(16,24,40,.06), 0 18px 34px -16px rgba(16,24,40,.28)" : "0 1px 2px rgba(16,24,40,.05), 0 8px 20px -14px rgba(16,24,40,.2)", opacity: v.situacao.chave === "cancelada" ? 0.65 : 1 }}>
+      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+        {foto
+          ? <img src={foto} alt="Selfie" title="Ver a selfie da assinatura" onClick={(ev) => { ev.stopPropagation(); onFoto(); }} style={{ width: 56, height: 56, borderRadius: 16, objectFit: "cover", flexShrink: 0, cursor: "zoom-in", boxShadow: "0 0 0 2px #FFFFFF, 0 0 0 4px var(--w-200)" }} />
+          : <Avatar nome={v.cliente} tam={56} />}
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontWeight: 800, fontSize: 14.5, color: "#0F172A", lineHeight: 1.25, overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>{v.cliente}</div>
+          <div style={{ fontSize: 12, color: "#94A3B8", marginTop: 2 }}>{[v.cpf, v.telefone].filter(Boolean).join(" · ") || "—"}</div>
+        </div>
+        <span style={{ alignSelf: "flex-start" }}><Pill texto={v.situacao.label} cor={v.situacao.cor} /></span>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: pct ? "1fr 1fr 1fr" : "1.2fr 1fr 1fr", gap: 8, background: "#F7FAF9", borderRadius: 12, padding: "9px 11px" }}>
+        {[["Banco", v.banco || "—"], ["Vendedor", v.vendedor], [pct ? `Comissão ${pct}%` : "Honorários", pct ? (v.recebido ? brl(v.recebido * pct / 100) : "—") : (v.honorarios ? brl(v.honorarios) : "—")]].map(([l, val]) => (
+          <div key={l} style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 10.5, fontWeight: 800, color: "#94A3B8", textTransform: "uppercase", letterSpacing: ".04em" }}>{l}</div>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: "#334155", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={String(val)}>{val}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        {(v.checklist || []).map((c: any, i: number) => (
+          <Fragment key={c.chave}>
+            {i > 0 && <span style={{ flex: 1, height: 2, borderRadius: 2, background: c.ok ? "var(--w-400, #34d399)" : "#E2E8F0" }} />}
+            <span title={`${PASSOS[c.chave] || c.label}: ${c.ok ? "ok" : "falta"}`} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 800, color: c.ok ? "var(--w-700)" : "#94A3B8", whiteSpace: "nowrap" }}>
+              <span style={{ width: 16, height: 16, borderRadius: 99, display: "grid", placeItems: "center", fontSize: 9.5, background: c.ok ? "var(--w-500)" : "#E2E8F0", color: c.ok ? "#FFFFFF" : "#94A3B8" }}>{c.ok ? "✓" : ""}</span>
+              {PASSOS[c.chave] || c.label}
+            </span>
+          </Fragment>
+        ))}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, borderTop: "1px solid #F1F5F4", paddingTop: 10 }}>
+        <Pill texto={`${e.icone} ${e.label}`} cor={e.cor} />
+        <span style={{ marginLeft: "auto", fontSize: 12, color: "#94A3B8", fontWeight: 600 }}>{dataBR(v.data)}</span>
+      </div>
+    </div>
   );
 }
 
 const ABAS = [["resumo", "Resumo"], ["contrato", "Contrato e evidências"], ["documentos", "Documentos"], ["proposta", "Proposta"], ["prevenda", "Pré-Venda"], ["historico", "Histórico"]] as const;
 
-function PastaVenda({ ws, id, onClose, onMudou, ir }: { ws: string; id: number; onClose: () => void; onMudou: () => void; ir: any }) {
+function PastaVenda({ ws, id, foto, onClose, onMudou, ir }: { ws: string; id: number; foto?: string; onClose: () => void; onMudou: () => void; ir: any }) {
   const [p, setP] = useState<any>(null);
   const [erro, setErro] = useState("");
   const [aba, setAba] = useState<(typeof ABAS)[number][0]>("resumo");
@@ -152,7 +213,7 @@ function PastaVenda({ ws, id, onClose, onMudou, ir }: { ws: string; id: number; 
     for (const c of p.contratos) for (const s of c.signatarios) for (const tipo of ["selfie", "documento_frente", "documento_verso", "assinatura"]) {
       const k = `${c.id}:${s.id}:${tipo}`;
       if (!s.tem[tipo] || imgs[k]) continue;
-      blobUrl(`/api/revisional/vendas/evidencia?workspace=${encodeURIComponent(ws)}&sessao=${c.id}&signatario=${s.id}&tipo=${tipo}`).then((u) => setImgs((x) => ({ ...x, [k]: u }))).catch(() => {});
+      blobUrl(`/api/revisional/vendas/evidencia?workspace=${encodeURIComponent(ws)}&sessao=${c.id}&signatario=${s.id}&tipo=${tipo}`).then((u) => setImgs((x) => ({ ...x, [k]: u }))).catch(() => setImgs((x) => ({ ...x, [k]: "erro" })));
     }
   }, [p, aba]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -217,7 +278,9 @@ function PastaVenda({ ws, id, onClose, onMudou, ir }: { ws: string; id: number; 
       </>}>
       {/* Cabeçalho da pasta: quem é, situação e quanto do checklist já está pronto */}
       <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", background: "linear-gradient(135deg, var(--w-50), #FFFFFF 70%)", border: "1px solid #EEF2F1", borderRadius: 18, padding: "14px 16px" }}>
-        <Avatar nome={cli.nome} tam={48} />
+        {foto
+          ? <img src={foto} alt="Selfie do cliente" title="Selfie tirada na assinatura — clique para ampliar" onClick={() => window.open(foto, "_blank")} style={{ width: 72, height: 72, borderRadius: 20, objectFit: "cover", cursor: "zoom-in", boxShadow: "0 0 0 3px #FFFFFF, 0 0 0 5px var(--w-200)" }} />
+          : <Avatar nome={cli.nome} tam={56} />}
         <div style={{ flex: "1 1 220px", minWidth: 0 }}>
           <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A", letterSpacing: "-.01em" }}>{cli.nome}</div>
           <div style={{ fontSize: 12.5, color: "#64748B" }}>{[cli.cpf, cli.telefone].filter(Boolean).join(" · ") || "—"} · Vendedor: <b style={{ color: "#334155" }}>{cli.vendedor}</b></div>
@@ -277,7 +340,7 @@ function PastaVenda({ ws, id, onClose, onMudou, ir }: { ws: string; id: number; 
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {(["selfie", "documento_frente", "documento_verso", "assinatura"] as const).filter((t) => s.tem[t]).map((t) => (
                   <figure key={t} style={{ margin: 0, width: 120 }}>
-                    {imgs[`${c.id}:${s.id}:${t}`] ? <img src={imgs[`${c.id}:${s.id}:${t}`]} alt={t} onClick={() => window.open(imgs[`${c.id}:${s.id}:${t}`], "_blank")} style={{ width: 120, height: 120, objectFit: "cover", borderRadius: 10, border: "1px solid #E2E8F0", cursor: "zoom-in", background: "#F8FAFC" }} /> : <div style={{ width: 120, height: 120, borderRadius: 10, background: "#F1F5F4", display: "grid", placeItems: "center", color: "#94A3B8", fontSize: 12 }}>carregando…</div>}
+                    {imgs[`${c.id}:${s.id}:${t}`] === "erro" ? <div style={{ width: 120, height: 120, borderRadius: 10, background: "#FEF2F2", display: "grid", placeItems: "center", color: "#B91C1C", fontSize: 11.5, textAlign: "center", padding: 8 }}>Não foi possível abrir a imagem</div> : imgs[`${c.id}:${s.id}:${t}`] ? <img src={imgs[`${c.id}:${s.id}:${t}`]} alt={t} onClick={() => window.open(imgs[`${c.id}:${s.id}:${t}`], "_blank")} style={{ width: 120, height: 120, objectFit: "cover", borderRadius: 10, border: "1px solid #E2E8F0", cursor: "zoom-in", background: "#F8FAFC" }} /> : <div style={{ width: 120, height: 120, borderRadius: 10, background: "#F1F5F4", display: "grid", placeItems: "center", color: "#94A3B8", fontSize: 12 }}>carregando…</div>}
                     <figcaption style={{ fontSize: 11, color: "#64748B", marginTop: 3 }}>{{ selfie: "Selfie", documento_frente: "Documento (frente)", documento_verso: "Documento (verso)", assinatura: "Assinatura" }[t]}</figcaption>
                   </figure>
                 ))}

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { autenticarContratos, exigirPermissaoContratos, respostaErroContratos, supabaseContratos } from "../../_auth";
+import { autenticarContratos, exigirContratoVisivel,exigirPermissaoContratos, respostaErroContratos, supabaseContratos } from "../../_auth";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
@@ -22,6 +22,7 @@ export async function GET(
       request,
       request.nextUrl.searchParams.get("workspaceId") || ""
     );
+    await exigirContratoVisivel(acesso, id);
     // Admin/dono (ou grupo com "contratos_baixar") baixa todos; os demais baixam os contratos que eles mesmos enviaram.
     // Para todos, o PDF só sai depois que todas as partes assinarem.
     const { data: sessao, error: erroSessao } = await supabaseContratos.from("assinatura_wolf_sessoes")

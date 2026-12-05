@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { autenticarContratos, respostaErroContratos, supabaseContratos } from "./_auth";
+import { autenticarContratos, filtroContratosDoUsuario, respostaErroContratos, supabaseContratos } from "./_auth";
 
 export const dynamic = "force-dynamic";
 
@@ -10,11 +10,12 @@ const CAMPOS = [
   "ip_assinatura", "latitude", "longitude", "auditoria_hmac", "expira_em", "concluida_em", "created_at"
 ].join(",");
 
-async function contar(workspaceId: string, configurar?: (query: any) => any) {
+async function contar(workspaceId: string, configurar?: (query: any) => any, filtro?: string | null) {
   let query: any = supabaseContratos.from("assinatura_wolf_sessoes")
     .select("id", { count: "exact", head: true })
     .eq("workspace_id", workspaceId)
     .neq("status", "excluida");
+  if (filtro) query = query.or(filtro);
   if (configurar) query = configurar(query);
   const { count, error } = await query;
   if (error) throw error;
@@ -42,6 +43,8 @@ export async function GET(request: NextRequest) {
     const busca = String(params.get("busca") || "").replace(/[,%()]/g, " ").trim().slice(0, 80);
     const inicio = (pagina - 1) * limite;
     const agora = new Date().toISOString();
+    // Vendedor vê só os contratos dele (que criou ou dos clientes dele).
+    const filtro = await filtroContratosDoUsuario(acesso);
 
     let query: any = supabaseContratos.from("assinatura_wolf_sessoes")
       .select(CAMPOS, { count: "exact" })
@@ -49,6 +52,7 @@ export async function GET(request: NextRequest) {
       .neq("status", "excluida")
       .order("created_at", { ascending: false })
       .range(inicio, inicio + limite - 1);
+    if (filtro) query = query.or(filtro);
 
     if (status === "assinados") query = query.eq("status", "concluida");
     if (status === "pendentes") query = query.eq("status", "pendente").gt("expira_em", agora);
@@ -60,12 +64,12 @@ export async function GET(request: NextRequest) {
 
     const [lista, total, assinados, pendentes, expiradosMarcados, expiradosPorData, problemas, usadosMes] = await Promise.all([
       query,
-      contar(acesso.workspaceId),
-      contar(acesso.workspaceId, q => q.eq("status", "concluida")),
-      contar(acesso.workspaceId, q => q.eq("status", "pendente").gt("expira_em", agora)),
-      contar(acesso.workspaceId, q => q.eq("status", "expirada")),
-      contar(acesso.workspaceId, q => q.eq("status", "pendente").lte("expira_em", agora)),
-      contar(acesso.workspaceId, q => q.in("status", ["recusada", "revogada", "erro"])),
+      contar(acesso.workspaceId, undefined, filtro),
+      contar(acesso.workspaceId, q => q.eq("status", "concluida"), filtro),
+      contar(acesso.workspaceId, q => q.eq("status", "pendente").gt("expira_em", agora), filtro),
+      contar(acesso.workspaceId, q => q.eq("status", "expirada"), filtro),
+      contar(acesso.workspaceId, q => q.eq("status", "pendente").lte("expira_em", agora), filtro),
+      contar(acesso.workspaceId, q => q.in("status", ["recusada", "revogada", "erro"]), filtro),
       contarUsoMes(acesso.workspaceId),
     ]);
 

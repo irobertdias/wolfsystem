@@ -35,10 +35,11 @@ async function equipe(ws: string): Promise<Usuario[]> {
   return lista;
 }
 const nomeDe = (lista: Usuario[], v: unknown) => lista.find((u) => norm(u.email) === norm(v) || norm(u.nome) === norm(v))?.nome || String(v || "") || "—";
-const doVendedor = (a: AcessoWolf, lista: Usuario[], vendedor: unknown) => {
+// É do vendedor se ele está como vendedor do cliente ou se a proposta aceita foi dele.
+const doVendedor = (a: AcessoWolf, lista: Usuario[], ...vendedores: unknown[]) => {
   if (gestor(a)) return true;
   const eu = lista.find((u) => norm(u.email) === norm(a.email));
-  return norm(vendedor) === norm(a.email) || (!!eu?.nome && norm(vendedor) === norm(eu.nome));
+  return vendedores.some((v) => !!norm(v) && (norm(v) === norm(a.email) || (!!eu?.nome && norm(v) === norm(eu.nome))));
 };
 
 const COL_CLIENTE = "id,created_at,updated_at,workspace_id,nome,cpf,rg,email,data_nascimento,telefone1,telefone2,endereco,cep,cidade,estado,operadora,plano,status_venda,vendedor,forma_pagamento,dados_customizados";
@@ -115,7 +116,19 @@ export async function listarVendas(acesso: AcessoWolf) {
     if (error) throw erro("Não foi possível consultar os clientes.", 502);
     clientes.push(...((data as any[]) || []));
   }
-  return clientes.filter((c) => doVendedor(acesso, lista, c.vendedor)).map((c) => {
+  // Selfie do cliente (não a da empresa) de cada contrato assinado, para a foto na lista.
+  const idsAssinadas = sessoes.filter((s) => s.status === "concluida" && s.selfie_capturada).map((s) => s.id);
+  const selfiePorSessao = new Map<string, string>();
+  for (let i = 0; i < idsAssinadas.length; i += 200) {
+    const { data } = await supabaseServer.from("assinatura_wolf_signatarios").select("id,sessao_id,papel,ordem,selfie_arquivo").eq("workspace_id", ws).in("sessao_id", idsAssinadas.slice(i, i + 200)).not("selfie_arquivo", "is", null);
+    const porSessao = new Map<string, any[]>();
+    for (const g of (data as any[]) || []) porSessao.set(g.sessao_id, [...(porSessao.get(g.sessao_id) || []), g]);
+    for (const [sid, gs] of porSessao) {
+      const cliente = gs.find((g) => /cliente|contratante/i.test(`${g.papel} ${g.selfie_arquivo}`)) || gs.filter((g) => !/empresa/i.test(`${g.papel} ${g.selfie_arquivo}`)).sort((x, y) => (y.ordem || 0) - (x.ordem || 0))[0];
+      if (cliente) selfiePorSessao.set(sid, cliente.id);
+    }
+  }
+  return clientes.filter((c) => doVendedor(acesso, lista, c.vendedor, revPorCliente.get(c.id)?.consultor_email)).map((c) => {
     const rev = revPorCliente.get(c.id), ses = sesPorCliente.get(c.id) || [];
     const d = c.dados_customizados?.revisional || {};
     const parcelas = Array.isArray(d.honorarios_parcelas) ? d.honorarios_parcelas : [];
@@ -131,6 +144,8 @@ export async function listarVendas(acesso: AcessoWolf) {
       aceita_em: rev?.respondida_em || null, assinada_em: assinada?.concluida_em || null,
       data: assinada?.concluida_em || rev?.respondida_em || c.created_at,
       tem_selfie: !!assinada?.selfie_capturada,
+      selfie: assinada && selfiePorSessao.get(assinada.id) ? { sessao: assinada.id, signatario: selfiePorSessao.get(assinada.id) } : null,
+      checklist: checklist(c, rev, ses, 0, null).filter((x) => ["proposta", "contrato", "selfie", "honorario"].includes(x.chave)),
     };
   }).sort((a, b) => String(b.data).localeCompare(String(a.data)));
 }
@@ -142,7 +157,7 @@ export async function pastaVenda(acesso: AcessoWolf, id: number) {
     equipe(ws),
   ]);
   if (error) throw erro("Não foi possível consultar a venda.", 502);
-  if (!c || !doVendedor(acesso, lista, (c as any).vendedor)) throw erro("Venda não encontrada.", 404);
+  if (!c) throw erro("Venda não encontrada.", 404);
   const cli = c as any;
   const anexosReq = supabaseServer.storage.from("documentos-clientes").list(`${ws}/vendas/${id}`, { limit: 100, sortBy: { column: "created_at", order: "desc" } });
   const [revs, sessoes, docs] = await Promise.all([
@@ -151,6 +166,7 @@ export async function pastaVenda(acesso: AcessoWolf, id: number) {
     documentosWhatsApp(ws, cli.telefone1),
   ]);
   const listaRev = (revs.data as any[]) || [], listaSes = (sessoes.data as any[]) || [];
+  if (!doVendedor(acesso, lista, cli.vendedor, ...listaRev.map((r) => r.consultor_email))) throw erro("Venda não encontrada.", 404);
   const anexos = (((await anexosReq).data as any[]) || []).filter((f) => f.name && !f.name.startsWith(".")).map((f) => ({ nome: f.name as string, em: f.created_at as string, tipo: String(f.metadata?.mimetype || ""), tamanho: Number(f.metadata?.size || 0) }));
   // Conversa do cliente no WhatsApp (para abrir o chat e avisar o cliente das etapas).
   let conversa: { id: number; numero: string; canal_id: number | null; atendente: string | null } | null = null;
@@ -216,6 +232,10 @@ export async function conferirEvidencia(acesso: AcessoWolf, sessao: string, sign
   const pid = Number((s as any)?.proposta_id);
   if (!pid) throw erro("Contrato não encontrado.", 404);
   const [{ data: c }, lista] = await Promise.all([supabaseServer.from("proposta").select("vendedor").eq("workspace_id", acesso.workspaceId).eq("id", pid).maybeSingle(), equipe(acesso.workspaceId)]);
-  if (!c || !doVendedor(acesso, lista, (c as any).vendedor)) throw erro("Contrato não encontrado.", 404);
+  if (!c) throw erro("Contrato não encontrado.", 404);
+  if (!doVendedor(acesso, lista, (c as any).vendedor)) {
+    const { data: revs } = await supabaseServer.from("revisional_propostas").select("consultor_email").eq("workspace_id", acesso.workspaceId).eq("dados->>crm_proposta_id", String(pid)).limit(10);
+    if (!doVendedor(acesso, lista, ...((revs as any[]) || []).map((r) => r.consultor_email))) throw erro("Contrato não encontrado.", 404);
+  }
   return pid;
 }
