@@ -83,7 +83,7 @@ export default function RevisionalLayolt() {
   const [menuMobile, setMenuMobile] = useState(false);
 
   useEffect(() => {
-    try { const salva = localStorage.getItem("wolf_revisional_aba"); if (salva && SECTIONS[salva]) setAba(salva); } catch {}
+    try { const pedida = new URLSearchParams(window.location.search).get("aba"); const salva = pedida && SECTIONS[pedida] ? pedida : localStorage.getItem("wolf_revisional_aba"); if (salva && SECTIONS[salva]) setAba(salva); } catch {}
     const ver = () => setIsMobile(window.innerWidth < 900);
     ver(); window.addEventListener("resize", ver);
     return () => window.removeEventListener("resize", ver);

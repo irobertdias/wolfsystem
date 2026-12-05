@@ -23,7 +23,32 @@ export async function GET(request: NextRequest) {
     const acesso = await exigirGestor(request);
     const ws = acesso.workspaceId;
     const time = await equipe(ws);
-    const vend = request.nextUrl.searchParams.get("vendedor");
+    const rel = request.nextUrl.searchParams.get("relatorio");
+    if (rel) {
+      // Relatório do mês (YYYY-MM): funil por vendedor e motivos de recusa.
+      if (!/^\d{4}-\d{2}$/.test(rel)) throw erro("Mês inválido.", 400);
+      const [a, m] = rel.split("-").map(Number);
+      const ini = new Date(`${rel}-01T00:00:00-03:00`).toISOString();
+      const fim = new Date(`${m === 12 ? a + 1 : a}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}-01T00:00:00-03:00`).toISOString();
+      const [props, ass] = await Promise.all([
+        supabaseServer.from("revisional_propostas").select("consultor_email,status,visualizada_em,motivo_recusa").eq("workspace_id", ws).gte("created_at", ini).lt("created_at", fim).limit(10000),
+        supabaseServer.from("assinatura_wolf_sessoes").select("criado_por").eq("workspace_id", ws).eq("status", "concluida").gte("concluida_em", ini).lt("concluida_em", fim).limit(10000),
+      ]);
+      const quemR = (v: unknown) => { const s = norm(v); return time.find((u) => norm(u.email) === s || (u.nome && norm(u.nome) === s))?.email.toLowerCase() || ""; };
+      const por = new Map<string, any>();
+      const linha = (e: string) => { if (!por.has(e)) { const u = time.find((x) => norm(x.email) === e); por.set(e, { email: e, nome: u?.nome || e || "Sem vendedor", enviadas: 0, abertas: 0, aceitas: 0, recusadas: 0, assinadas: 0 }); } return por.get(e); };
+      const motivos: string[] = [];
+      for (const p of (props.data as any[]) || []) {
+        const l = linha(quemR(p.consultor_email));
+        l.enviadas++;
+        if (p.visualizada_em) l.abertas++;
+        if (p.status === "aceita") l.aceitas++;
+        if (p.status === "recusada") { l.recusadas++; motivos.push(String(p.motivo_recusa || "")); }
+      }
+      for (const s of (ass.data as any[]) || []) linha(quemR(s.criado_por)).assinadas++;
+      const vendedores = [...por.values()].sort((x, y) => y.assinadas - x.assinadas || y.aceitas - x.aceitas || y.enviadas - x.enviadas);
+      return NextResponse.json({ mes: rel, vendedores, motivos }, { headers: SEM_CACHE });
+    }    const vend = request.nextUrl.searchParams.get("vendedor");
     if (vend) {
       const u = time.find((x) => norm(x.email) === norm(vend));
       if (!u) throw erro("Vendedor não encontrado.", 404);

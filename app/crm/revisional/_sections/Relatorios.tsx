@@ -1,5 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { supabase } from "../../../lib/supabase";
+import { categoriaRecusa, ROTULO_RECUSA, type CategoriaRecusa } from "../../../lib/revisional-recusa";
 import { Page, PageHeader, Stats, Stat, Table, Card, Btn, Vazio, Pill, inputSm, tdStyle, C } from "../../financeiro/_sections/_ui";
 import { ETAPAS, rev, calcular, honorariosPrevistos, brl, pctBR, num, dataBR, hoje, baixarCSV, type Contrato } from "../_dados";
 
@@ -57,6 +59,7 @@ export default function Relatorios({ dados }: any) {
     <Page>
       <PageHeader icone="📈" titulo="Relatórios" subtitulo="Carteira de contratos agrupada como você precisar" acao={<Btn variante="ghost" onClick={exportar}>Exportar contratos (CSV)</Btn>} />
 
+      <RelatorioMes ws={dados.wsId || ""} contratos={contratos} />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         {chip("etapa", "Por etapa")}{chip("banco", "Por banco")}{chip("modalidade", "Por modalidade")}{chip("mes", "Por mês de cadastro")}
         <span style={{ flex: 1 }} />
@@ -105,3 +108,91 @@ export default function Relatorios({ dados }: any) {
 }
 
 const fmtN = (n: any) => (Number.isFinite(Number(n)) && Number(n) ? Number(n).toFixed(2).replace(".", ",") : "");
+
+// 5.6: relatório do mês para o dono — funil por vendedor, motivos de recusa e honorários.
+function mesAtualBR() { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()).slice(0, 7); }
+function mesAnterior(m: string) { const [a, n] = m.split("-").map(Number); return n === 1 ? `${a - 1}-12` : `${a}-${String(n - 1).padStart(2, "0")}`; }
+function nomeMes(m: string) { const [a, n] = m.split("-").map(Number); return new Date(a, n - 1, 15).toLocaleDateString("pt-BR", { month: "long", year: "numeric" }); }
+
+function RelatorioMes({ ws, contratos }: { ws: string; contratos: Contrato[] }) {
+  const [mes, setMes] = useState(() => (new Date().getDate() <= 5 ? mesAnterior(mesAtualBR()) : mesAtualBR()));
+  const [d, setD] = useState<any>(null);
+  const [semAcesso, setSemAcesso] = useState(false);
+  useEffect(() => {
+    if (!ws) return;
+    let vivo = true;
+    setD(null);
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const r = await fetch(`/api/revisional/equipe?workspace=${encodeURIComponent(ws)}&relatorio=${mes}`, { cache: "no-store", headers: session ? { Authorization: `Bearer ${session.access_token}` } : {} });
+      if (!vivo) return;
+      if (r.status === 403) { setSemAcesso(true); return; }
+      setD(await r.json().catch(() => null));
+    })().catch(() => {});
+    return () => { vivo = false; };
+  }, [ws, mes]);
+  if (semAcesso) return null;
+
+  // Honorários: o que foi pago no mês, o que ficou para receber e o que está vencido.
+  let recebido = 0, aReceber = 0, vencido = 0;
+  const hojeS = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  for (const c of contratos) {
+    for (const p of (rev(c).honorarios_parcelas || []) as any[]) {
+      if (p?.pago_em) { if (String(p.pago_em).slice(0, 7) === mes) recebido += Number(p.valor || 0); }
+      else { aReceber += Number(p?.valor || 0); if (p?.vencimento && String(p.vencimento) < hojeS) vencido += Number(p.valor || 0); }
+    }
+  }
+  const vend: any[] = d?.vendedores || [];
+  const t = vend.reduce((s, v) => ({ enviadas: s.enviadas + v.enviadas, abertas: s.abertas + v.abertas, aceitas: s.aceitas + v.aceitas, assinadas: s.assinadas + v.assinadas }), { enviadas: 0, abertas: 0, aceitas: 0, assinadas: 0 });
+  const cont: Partial<Record<CategoriaRecusa, number>> = {};
+  for (const m of (d?.motivos || []) as string[]) { const k = categoriaRecusa(m); cont[k] = (cont[k] || 0) + 1; }
+  const motivos = (Object.entries(cont) as [CategoriaRecusa, number][]).sort((a, b) => b[1] - a[1]);
+  const pc = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+  const opcoes = Array.from({ length: 12 }, (_, i) => { let m = mesAtualBR(); for (let k = 0; k < i; k++) m = mesAnterior(m); return m; });
+
+  return (
+    <Card titulo={`📊 Relatório do mês — ${nomeMes(mes)}`} pad={16} acao={<select value={mes} onChange={(e) => setMes(e.target.value)} style={{ ...inputSm, width: 190 }}>{opcoes.map((m) => <option key={m} value={m}>{nomeMes(m)}</option>)}</select>}>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+        {[["📨 Enviadas", t.enviadas, ""], ["👀 Abertas", t.abertas, pc(t.abertas, t.enviadas)], ["✅ Aceitas", t.aceitas, pc(t.aceitas, t.enviadas)], ["✍️ Assinadas", t.assinadas, ""]].map(([l, v, p]) => (
+          <div key={String(l)} style={{ flex: "1 1 120px", background: "#F7FAF9", borderRadius: 12, padding: "10px 12px" }}>
+            <div style={{ fontSize: 12, color: "#64748B" }}>{l}</div>
+            <div style={{ fontSize: 20, fontWeight: 800 }}>{v}{p ? <span style={{ fontSize: 12, color: "#94A3B8", fontWeight: 700 }}> · {p}</span> : null}</div>
+          </div>
+        ))}
+        {[["💰 Recebido no mês", recebido, C.green], ["📅 A receber", aReceber, "#334155"], ["⚠️ Em atraso", vencido, vencido ? C.red : "#94A3B8"]].map(([l, v, cor]) => (
+          <div key={String(l)} style={{ flex: "1 1 140px", background: "#F7FAF9", borderRadius: 12, padding: "10px 12px" }}>
+            <div style={{ fontSize: 12, color: "#64748B" }}>{l}</div>
+            <div style={{ fontSize: 18, fontWeight: 800, color: String(cor) }}>{brl(Number(v))}</div>
+          </div>
+        ))}
+      </div>
+      {!d ? <div style={{ color: "#94A3B8", fontSize: 13 }}>Carregando…</div> : (
+        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
+          <div style={{ flex: "2 1 420px", minWidth: 0 }}>
+            <Table cols={[{ label: "Vendedor" }, { label: "Enviadas", align: "center" }, { label: "Abertas", align: "center" }, { label: "Aceitas", align: "center" }, { label: "Assinadas", align: "center" }, { label: "Conversão", align: "center" }]}
+              empty={!vend.length ? <Vazio icone="📊" titulo="Nada neste mês" /> : undefined}>
+              {vend.map((v) => (
+                <tr key={v.email || v.nome}>
+                  <td style={tdStyle}><b>{v.nome}</b></td>
+                  <td style={{ ...tdStyle, textAlign: "center" }}>{v.enviadas}</td>
+                  <td style={{ ...tdStyle, textAlign: "center" }}>{v.abertas}</td>
+                  <td style={{ ...tdStyle, textAlign: "center", color: C.green, fontWeight: 700 }}>{v.aceitas}</td>
+                  <td style={{ ...tdStyle, textAlign: "center", color: C.purple, fontWeight: 800 }}>{v.assinadas}</td>
+                  <td style={{ ...tdStyle, textAlign: "center" }}>{pc(v.aceitas, v.enviadas)}</td>
+                </tr>
+              ))}
+            </Table>
+          </div>
+          <div style={{ flex: "1 1 220px" }}>
+            <div style={{ fontSize: 13, fontWeight: 800, marginBottom: 8 }}>Por que recusaram</div>
+            {!motivos.length ? <div style={{ fontSize: 12.5, color: "#94A3B8" }}>Nenhuma recusa no mês.</div> : motivos.map(([k, n]) => (
+              <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "6px 0", borderBottom: "1px solid #F1F5F4" }}>
+                <span>{ROTULO_RECUSA[k]}</span><b>{n}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
