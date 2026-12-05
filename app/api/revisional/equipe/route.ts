@@ -42,7 +42,12 @@ export async function GET(request: NextRequest) {
       }, { headers: SEM_CACHE });
     }
 
-    const desde = inicioHoje();
+    const mesIni = new Date(`${hojeBR().slice(0, 7)}-01T00:00:00-03:00`).toISOString();
+    const [{ data: cfgRow }, { data: mesAss }] = await Promise.all([
+      supabaseServer.from("fin_config").select("config").eq("workspace_id", ws).maybeSingle(),
+      supabaseServer.from("assinatura_wolf_sessoes").select("criado_por").eq("workspace_id", ws).eq("status", "concluida").gte("concluida_em", mesIni).limit(5000),
+    ]);
+    const metas = ((cfgRow as any)?.config?.revisional?.metas || {}) as Record<string, { contratos: number; honorarios: number }>;    const desde = inicioHoje();
     const [hoje, abertas, aceitasHoje, assinados, clientes, conversas] = await Promise.all([
       supabaseServer.from("revisional_propostas").select("consultor_email,status,visualizada_em").eq("workspace_id", ws).gte("created_at", desde).limit(3000),
       supabaseServer.from("revisional_propostas").select("consultor_email").eq("workspace_id", ws).gte("visualizada_em", desde).limit(3000),
@@ -53,7 +58,7 @@ export async function GET(request: NextRequest) {
     ]);
     const quem = (v: unknown) => { const s = norm(v); return time.find((u) => norm(u.email) === s || (u.nome && norm(u.nome) === s))?.email.toLowerCase() || ""; };
     const linhas = new Map<string, any>();
-    for (const u of time) linhas.set(u.email.toLowerCase(), { email: u.email, nome: u.nome, enviadas: 0, abertas: 0, aceitas: 0, assinados: 0, clientes: 0, conversas: 0 });
+    for (const u of time) linhas.set(u.email.toLowerCase(), { email: u.email, nome: u.nome, enviadas: 0, abertas: 0, aceitas: 0, assinados: 0, clientes: 0, conversas: 0, mes_assinados: 0, meta: metas[u.email.toLowerCase()] || null });
     const somar = (email: string, campo: string) => { const l = linhas.get(email); if (l) l[campo]++; };
     for (const p of hoje.data || []) somar(quem(p.consultor_email), "enviadas");
     for (const p of abertas.data || []) somar(quem(p.consultor_email), "abertas");
@@ -61,6 +66,7 @@ export async function GET(request: NextRequest) {
     for (const s of assinados.data || []) somar(quem(s.criado_por), "assinados");
     for (const c of clientes.data || []) somar(quem(c.vendedor), "clientes");
     for (const a of conversas.data || []) somar(quem(a.atendente), "conversas");
+    for (const s of (mesAss as any[]) || []) somar(quem(s.criado_por), "mes_assinados");
     const vendedores = [...linhas.values()].sort((a, b) => (b.aceitas + b.assinados) - (a.aceitas + a.assinados) || b.enviadas - a.enviadas);
     const tot = vendedores.reduce((s, v) => ({ enviadas: s.enviadas + v.enviadas, abertas: s.abertas + v.abertas, aceitas: s.aceitas + v.aceitas, assinados: s.assinados + v.assinados }), { enviadas: 0, abertas: 0, aceitas: 0, assinados: 0 });
     return NextResponse.json({ dia: hojeBR(), total: tot, vendedores, atualizado: new Date().toISOString() }, { headers: SEM_CACHE });
@@ -75,7 +81,24 @@ export async function POST(request: NextRequest) {
     const b = await request.json().catch(() => ({}));
     const acesso = await exigirGestor(request, String(b.workspace || ""));
     const ws = acesso.workspaceId;
-    if (b.acao !== "transferir") throw erro("Ação desconhecida.", 400);
+    if (b.acao === "metas") {
+      // Metas do mês por vendedor: { email: { contratos, honorarios } }, guardadas na config do CRM.
+      const time = await equipe(ws);
+      const metas: Record<string, { contratos: number; honorarios: number }> = {};
+      for (const [email, m] of Object.entries((b.metas || {}) as Record<string, any>)) {
+        const u = time.find((x) => norm(x.email) === norm(email));
+        const contratos = Math.max(0, Math.round(Number(m?.contratos) || 0)), honorarios = Math.max(0, Number(m?.honorarios) || 0);
+        if (u && (contratos || honorarios)) metas[norm(u.email)] = { contratos, honorarios };
+      }
+      const { data } = await supabaseServer.from("fin_config").select("config").eq("workspace_id", ws).maybeSingle();
+      const config = (data as any)?.config || {};
+      const novo = { ...config, revisional: { ...(config.revisional || {}), metas } };
+      const { error } = data
+        ? await supabaseServer.from("fin_config").update({ config: novo }).eq("workspace_id", ws)
+        : await supabaseServer.from("fin_config").insert({ workspace_id: ws, regime: "simples", config: novo });
+      if (error) throw error;
+      return NextResponse.json({ ok: true, metas }, { headers: SEM_CACHE });
+    }    if (b.acao !== "transferir") throw erro("Ação desconhecida.", 400);
     const time = await equipe(ws);
     const de = time.find((u) => norm(u.email) === norm(b.de));
     const para = (Array.isArray(b.para) ? b.para : [b.para]).map((e: unknown) => time.find((u) => norm(u.email) === norm(e))).filter(Boolean) as { email: string; nome: string }[];

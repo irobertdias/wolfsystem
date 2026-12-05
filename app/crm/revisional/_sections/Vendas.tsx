@@ -76,6 +76,8 @@ export default function Vendas({ dados, ir, alvo }: any) {
   // Os números do topo seguem a busca e o vendedor, mas não o botão de situação (senão zeram).
   const ativas = vendas.filter((v) => v.situacao.chave !== "cancelada" && (!vendedor || v.vendedor === vendedor));
   const pct = Number(cfg.comissao_pct || 0);
+  const [meuEmail, setMeuEmail] = useState("");
+  useEffect(() => { void supabase.auth.getUser().then(({ data }) => setMeuEmail(String(data.user?.email || "").toLowerCase())); }, []);
 
   // Selfies do cliente (tiradas na assinatura) — baixadas aos poucos para a foto do cartão.
   const [fotos, setFotos] = useState<Record<number, string>>({});
@@ -105,6 +107,7 @@ export default function Vendas({ dados, ir, alvo }: any) {
         <Stat label="Honorários fechados" valor={brl(ativas.reduce((s, v) => s + (v.honorarios || 0), 0))} icone="💰" cor={C.blue} />
         <Stat label={pct ? `Recebido · comissão ${pct}%` : "Honorários recebidos"} valor={brl(ativas.reduce((s, v) => s + (v.recebido || 0), 0))} icone="✅" cor={C.slate} sub={pct ? `comissão ${brl(ativas.reduce((s, v) => s + (v.recebido || 0), 0) * pct / 100)}` : undefined} />
       </Stats>
+      <MetaDoMes vendas={vendas} metas={cfg.metas || {}} pct={pct} gestor={gestor} vendedor={vendedor} time={time} meuEmail={meuEmail} />
       {erro && <Banner tipo="warn">{erro}</Banner>}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <div style={{ position: "relative", flex: "1 1 280px" }}>
@@ -547,5 +550,48 @@ function FormVenda({ ws, cfg, time, gestor, id, pasta, onClose, onSalvo }: { ws:
         {assinada && <Field label="Motivo da alteração (obrigatório: o contrato já está assinado)"><input style={inputSm} value={f.motivo} onChange={set("motivo")} placeholder="Ex.: cliente corrigiu o endereço" /></Field>}
       </Card>
     </Modal>
+  );
+}
+
+// 5.5: meta do mês (definida na aba Equipe), quanto falta e a comissão prevista.
+function MetaDoMes({ vendas, metas, pct, gestor, vendedor, time, meuEmail }: { vendas: any[]; metas: Record<string, { contratos: number; honorarios: number }>; pct: number; gestor: boolean; vendedor: string; time: { email: string; nome: string }[]; meuEmail: string }) {
+  const mes = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()).slice(0, 7);
+  const alvo: string[] | null = gestor
+    ? (vendedor ? time.filter((u) => u.nome === vendedor || u.email === vendedor).map((u) => u.email.toLowerCase()) : null)
+    : (meuEmail ? [meuEmail] : []);
+  const chaves = alvo || Object.keys(metas);
+  const meta = chaves.reduce((s, e) => ({ contratos: s.contratos + Number(metas[e]?.contratos || 0), honorarios: s.honorarios + Number(metas[e]?.honorarios || 0) }), { contratos: 0, honorarios: 0 });
+  if (!meta.contratos && !meta.honorarios) return null;
+  const doMes = vendas.filter((v) => v.situacao?.chave !== "cancelada" && v.assinada_em
+    && new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(v.assinada_em)).slice(0, 7) === mes
+    && (!alvo || alvo.includes(String(v.vendedor_email || "").toLowerCase())));
+  const feitos = doMes.length, hon = doMes.reduce((s, v) => s + (v.honorarios || 0), 0);
+  const hoje = new Date(), fim = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0).getDate(), restam = Math.max(0, fim - hoje.getDate());
+  const Barra = ({ rotulo, feito, total, fmt }: { rotulo: string; feito: number; total: number; fmt: (n: number) => string }) => {
+    const p = Math.min(100, total ? (feito / total) * 100 : 0), ok = feito >= total;
+    return (
+      <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: "#475569", marginBottom: 5 }}>
+          <span>{rotulo}</span><span><b style={{ color: ok ? C.green : "#0F172A" }}>{fmt(feito)}</b> de {fmt(total)}</span>
+        </div>
+        <div style={{ height: 8, borderRadius: 99, background: "#EEF2F1", overflow: "hidden" }}><div style={{ width: `${p}%`, height: "100%", background: ok ? C.green : "linear-gradient(90deg, var(--w-400, #34d399), var(--w-600))" }} /></div>
+        <div style={{ fontSize: 11.5, color: ok ? C.green : "#94A3B8", marginTop: 4 }}>{ok ? "Meta batida! 🎉" : `faltam ${fmt(total - feito)}`}</div>
+      </div>
+    );
+  };
+  return (
+    <Card titulo={`🎯 Meta do mês${gestor ? (vendedor ? ` · ${vendedor}` : " · equipe toda") : ""}`} pad={16}>
+      <div style={{ display: "flex", gap: 22, flexWrap: "wrap", alignItems: "flex-start" }}>
+        {meta.contratos > 0 && <Barra rotulo="Contratos assinados" feito={feitos} total={meta.contratos} fmt={(n) => String(n)} />}
+        {meta.honorarios > 0 && <Barra rotulo="Honorários fechados" feito={hon} total={meta.honorarios} fmt={brl} />}
+        {pct > 0 && (
+          <div style={{ flex: "0 1 200px" }}>
+            <div style={{ fontSize: 12.5, color: "#475569" }}>Comissão prevista do mês ({pct}%)</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: "var(--w-700)" }}>{brl(hon * pct / 100)}</div>
+            <div style={{ fontSize: 11.5, color: "#94A3B8" }}>sobre os honorários fechados · {restam === 0 ? "último dia do mês" : `${restam} dia${restam === 1 ? "" : "s"} para o fim do mês`}</div>
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }

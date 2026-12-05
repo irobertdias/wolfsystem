@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../../../lib/supabase";
 import { Page, PageHeader, Stats, Stat, Table, Vazio, Btn, Modal, Field, Row, Pill, Banner, Card, inputSm, tdStyle, C } from "../../financeiro/_sections/_ui";
-import { etapa, dataBR } from "../_dados";
+import { etapa, dataBR, brl } from "../_dados";
 
 // ═══════════════════════════════════════════════════════════════════════
 // Equipe (só dono, administrador e supervisor): vendas de hoje ao vivo por
@@ -26,6 +26,7 @@ export default function Equipe({ dados }: any) {
   const [erro, setErro] = useState("");
   const [ver, setVer] = useState<string | null>(null);
   const [transferir, setTransferir] = useState<string | null>(null);
+  const [metas, setMetas] = useState(false);
 
   const carregar = useCallback(async () => {
     if (!ws) return;
@@ -38,7 +39,7 @@ export default function Equipe({ dados }: any) {
   return (
     <Page>
       <PageHeader icone="👥" titulo="Equipe" subtitulo={`Vendas de hoje ao vivo, carteira de cada vendedor e transferência${d?.atualizado ? ` · atualizado às ${new Date(d.atualizado).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}`}
-        acao={<Btn variante="ghost" onClick={() => void carregar()}>↻ Atualizar</Btn>} />
+        acao={<div style={{ display: "flex", gap: 8 }}><Btn variante="ghost" onClick={() => setMetas(true)}>🎯 Metas do mês</Btn><Btn variante="ghost" onClick={() => void carregar()}>↻ Atualizar</Btn></div>} />
       {erro && <Banner tipo="warn">{erro}</Banner>}
       <Stats>
         <Stat label="Propostas enviadas hoje" valor={tot.enviadas} icone="📨" cor={C.blue} />
@@ -46,7 +47,7 @@ export default function Equipe({ dados }: any) {
         <Stat label="Aceites hoje" valor={tot.aceitas} icone="✅" cor={C.green} />
         <Stat label="Contratos assinados hoje" valor={tot.assinados} icone="✍️" cor={C.purple} />
       </Stats>
-      <Table cols={[{ label: "Vendedor" }, { label: "Hoje" }, { label: "Aceites", align: "center" }, { label: "Assinados", align: "center" }, { label: "Clientes", align: "center" }, { label: "Conversas abertas", align: "center" }, { label: "", align: "right" }]}
+      <Table cols={[{ label: "Vendedor" }, { label: "Hoje" }, { label: "Aceites", align: "center" }, { label: "Assinados", align: "center" }, { label: "Mês × meta", align: "center" }, { label: "Clientes", align: "center" }, { label: "Conversas abertas", align: "center" }, { label: "", align: "right" }]}
         empty={!d ? <span style={{ color: "#94A3B8" }}>Carregando…</span> : !d.vendedores?.length ? <Vazio icone="👥" titulo="Nenhum usuário na equipe" sub="Cadastre os vendedores em Ajustes → Usuários." /> : undefined}>
         {(d?.vendedores || []).map((v: any, i: number) => (
           <tr key={v.email}>
@@ -62,6 +63,7 @@ export default function Equipe({ dados }: any) {
             </td>
             <td style={{ ...tdStyle, textAlign: "center", fontWeight: 800, color: v.aceitas ? C.green : "#CBD5E1" }}>{v.aceitas}</td>
             <td style={{ ...tdStyle, textAlign: "center", fontWeight: 800, color: v.assinados ? C.purple : "#CBD5E1" }}>{v.assinados}</td>
+            <td style={{ ...tdStyle, textAlign: "center", whiteSpace: "nowrap" }}>{v.meta?.contratos ? <span title="Contratos assinados no mês × meta" style={{ fontWeight: 800, color: v.mes_assinados >= v.meta.contratos ? C.green : "#334155" }}>{v.mes_assinados}/{v.meta.contratos}{v.mes_assinados >= v.meta.contratos ? " 🎯" : ""}</span> : <span style={{ color: "#94A3B8" }}>{v.mes_assinados || 0}</span>}</td>
             <td style={{ ...tdStyle, textAlign: "center" }}>{v.clientes}</td>
             <td style={{ ...tdStyle, textAlign: "center" }}>{v.conversas}</td>
             <td style={{ ...tdStyle, textAlign: "right", whiteSpace: "nowrap" }}>
@@ -71,6 +73,7 @@ export default function Equipe({ dados }: any) {
           </tr>
         ))}
       </Table>
+      {metas && <Metas ws={ws} time={d?.vendedores || []} onClose={() => setMetas(false)} onFeito={() => { setMetas(false); void carregar(); }} />}
       {ver && <Carteira ws={ws} email={ver} onClose={() => setVer(null)} onTransferir={() => { setTransferir(ver); setVer(null); }} />}
       {transferir && <Transferir ws={ws} de={transferir} time={d?.vendedores || []} onClose={() => setTransferir(null)} onFeito={() => { setTransferir(null); void carregar(); }} />}
     </Page>
@@ -150,6 +153,39 @@ function Transferir({ ws, de, time, onClose, onFeito }: { ws: string; de: string
         </Field>
         <Row><span /></Row>
       </>}
+    </Modal>
+  );
+}
+
+function Metas({ ws, time, onClose, onFeito }: { ws: string; time: any[]; onClose: () => void; onFeito: () => void }) {
+  const [m, setM] = useState<Record<string, { contratos: string; honorarios: string }>>(() => Object.fromEntries(time.map((v) => [v.email.toLowerCase(), { contratos: v.meta?.contratos ? String(v.meta.contratos) : "", honorarios: v.meta?.honorarios ? String(v.meta.honorarios).replace(".", ",") : "" }])));
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+  const num = (s: string) => Number(String(s || "").replace(/\./g, "").replace(",", ".")) || 0;
+  const set = (email: string, campo: "contratos" | "honorarios", valor: string) => setM((x) => ({ ...x, [email]: { ...x[email], [campo]: valor } }));
+  const salvar = async () => {
+    setOcupado(true); setErro("");
+    try {
+      const metas = Object.fromEntries(Object.entries(m).map(([e, v]) => [e, { contratos: num(v.contratos), honorarios: num(v.honorarios) }]));
+      await api("/api/revisional/equipe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, acao: "metas", metas }) });
+      onFeito();
+    } catch (e: any) { setErro(e.message); } finally { setOcupado(false); }
+  };
+  const totC = Object.values(m).reduce((s, v) => s + num(v.contratos), 0), totH = Object.values(m).reduce((s, v) => s + num(v.honorarios), 0);
+  return (
+    <Modal titulo="🎯 Metas do mês" onClose={onClose} maxWidth={640} footer={<><Btn variante="ghost" onClick={onClose}>Cancelar</Btn><Btn onClick={salvar} disabled={ocupado}>{ocupado ? "Salvando…" : "Salvar metas"}</Btn></>}>
+      <div style={{ fontSize: 12.5, color: "#64748B" }}>Cada vendedor vê na aba Vendas quanto já fez, quanto falta e a comissão prevista. Deixe em branco quem não tem meta. A meta vale todo mês até você mudar.</div>
+      {erro && <Banner tipo="warn">{erro}</Banner>}
+      <Table cols={[{ label: "Vendedor" }, { label: "Contratos assinados", align: "center" }, { label: "Honorários (R$)", align: "center" }]}>
+        {time.map((v) => { const k = v.email.toLowerCase(); return (
+          <tr key={k}>
+            <td style={tdStyle}><b>{v.nome || v.email}</b><div style={{ fontSize: 12, color: "#94A3B8" }}>{v.mes_assinados || 0} assinado(s) este mês</div></td>
+            <td style={{ ...tdStyle, textAlign: "center" }}><input inputMode="numeric" value={m[k]?.contratos || ""} onChange={(e) => set(k, "contratos", e.target.value.replace(/\D/g, ""))} placeholder="—" style={{ ...inputSm, width: 90, textAlign: "center" }} /></td>
+            <td style={{ ...tdStyle, textAlign: "center" }}><input inputMode="decimal" value={m[k]?.honorarios || ""} onChange={(e) => set(k, "honorarios", e.target.value.replace(/[^\d.,]/g, ""))} placeholder="—" style={{ ...inputSm, width: 130, textAlign: "center" }} /></td>
+          </tr>
+        ); })}
+      </Table>
+      <div style={{ fontSize: 12.5, color: "#334155" }}>Meta da equipe: <b>{totC}</b> contratos · <b>{brl(totH)}</b> em honorários</div>
     </Modal>
   );
 }
