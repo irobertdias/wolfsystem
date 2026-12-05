@@ -52,11 +52,13 @@ export default function Vendas({ dados, ir }: any) {
   const [filtro, setFiltro] = useState("");
   const [vendedor, setVendedor] = useState("");
   const [aberta, setAberta] = useState<number | null>(null);
+  const [time, setTime] = useState<{ email: string; nome: string }[]>([]);
+  const [novaVenda, setNovaVenda] = useState(false);
 
   const carregar = useCallback(async () => {
     if (!ws) return;
     setCarregando(true);
-    try { const j = await (await api(`/api/revisional/vendas?workspace=${encodeURIComponent(ws)}`)).json(); setVendas(j.vendas || []); setGestor(!!j.gestor); setErro(""); }
+    try { const j = await (await api(`/api/revisional/vendas?workspace=${encodeURIComponent(ws)}`)).json(); setVendas(j.vendas || []); setGestor(!!j.gestor); setTime(j.equipe || []); setErro(""); }
     catch (e: any) { setErro(e.message); }
     finally { setCarregando(false); }
   }, [ws]);
@@ -68,7 +70,8 @@ export default function Vendas({ dados, ir }: any) {
     return vendas.filter((v) => (!filtro || v.situacao.chave === filtro) && (!vendedor || v.vendedor === vendedor)
       && (!q || `${v.cliente} ${v.cpf} ${v.telefone} ${v.banco}`.toLowerCase().includes(q)));
   }, [vendas, busca, filtro, vendedor]);
-  const ativas = lista.filter((v) => v.situacao.chave !== "cancelada");
+  // Os números do topo seguem a busca e o vendedor, mas não o botão de situação (senão zeram).
+  const ativas = vendas.filter((v) => v.situacao.chave !== "cancelada" && (!vendedor || v.vendedor === vendedor));
   const pct = Number(cfg.comissao_pct || 0);
 
   // Selfies do cliente (tiradas na assinatura) — baixadas aos poucos para a foto do cartão.
@@ -92,7 +95,7 @@ export default function Vendas({ dados, ir }: any) {
 
   return (
     <Page>
-      <PageHeader icone="💼" titulo="Vendas" subtitulo="Cada cliente que fechou, com proposta, contrato, selfie, documentos e Pré-Venda numa pasta só" acao={<Btn variante="ghost" onClick={() => void carregar()} disabled={carregando}>{carregando ? "Atualizando…" : "↻ Atualizar"}</Btn>} />
+      <PageHeader icone="💼" titulo="Vendas" subtitulo="Cada cliente que fechou, com proposta, contrato, selfie, documentos e Pré-Venda numa pasta só" acao={<div style={{ display: "flex", gap: 8 }}><Btn variante="ghost" onClick={() => void carregar()} disabled={carregando}>{carregando ? "Atualizando…" : "↻ Atualizar"}</Btn><Btn onClick={() => setNovaVenda(true)}>＋ Nova venda</Btn></div>} />
       <Stats>
         <Stat label="Contratos assinados" valor={ativas.filter((v) => v.situacao.chave === "assinada").length} icone="✍️" cor={C.green} />
         <Stat label="Aguardando assinatura" valor={ativas.filter((v) => v.situacao.chave === "assinando").length} icone="⏳" cor={C.amber} />
@@ -119,7 +122,8 @@ export default function Vendas({ dados, ir }: any) {
         : <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 14 }}>
           {lista.map((v) => <CartaoVenda key={v.id} v={v} foto={fotos[v.id]} pct={pct} onAbrir={() => setAberta(v.id)} onFoto={() => fotos[v.id] && setAmpliada({ url: fotos[v.id], nome: v.cliente })} />)}
         </div>}
-      {aberta && <PastaVenda ws={ws} id={aberta} foto={fotos[aberta]} onClose={() => setAberta(null)} onMudou={carregar} ir={ir} />}
+      {aberta && <PastaVenda ws={ws} id={aberta} foto={fotos[aberta]} cfg={cfg} time={time} gestor={gestor} onClose={() => setAberta(null)} onMudou={carregar} ir={ir} />}
+      {novaVenda && <FormVenda ws={ws} cfg={cfg} time={time} gestor={gestor} onClose={() => setNovaVenda(false)} onSalvo={(id) => { setNovaVenda(false); void carregar(); if (id) setAberta(id); }} />}
       {ampliada && (
         <div onClick={() => setAmpliada(null)} style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(15,23,42,.72)", display: "grid", placeItems: "center", padding: 20, cursor: "zoom-out" }}>
           <figure style={{ margin: 0, textAlign: "center" }}>
@@ -179,7 +183,8 @@ function CartaoVenda({ v, foto, pct, onAbrir, onFoto }: { v: any; foto?: string;
 
 const ABAS = [["resumo", "Resumo"], ["contrato", "Contrato e evidências"], ["documentos", "Documentos"], ["proposta", "Proposta"], ["prevenda", "Pré-Venda"], ["historico", "Histórico"]] as const;
 
-function PastaVenda({ ws, id, foto, onClose, onMudou, ir }: { ws: string; id: number; foto?: string; onClose: () => void; onMudou: () => void; ir: any }) {
+function PastaVenda({ ws, id, foto, cfg, time, gestor, onClose, onMudou, ir }: { ws: string; id: number; foto?: string; cfg: any; time: { email: string; nome: string }[]; gestor: boolean; onClose: () => void; onMudou: () => void; ir: any }) {
+  const [editando, setEditando] = useState(false);
   const [p, setP] = useState<any>(null);
   const [erro, setErro] = useState("");
   const [aba, setAba] = useState<(typeof ABAS)[number][0]>("resumo");
@@ -273,6 +278,7 @@ function PastaVenda({ ws, id, foto, onClose, onMudou, ir }: { ws: string; id: nu
     <Modal titulo={`Pasta da venda — ${cli.nome}`} onClose={onClose} maxWidth={1020}
       footer={<>
         {p.conversa && <Btn variante="ghost" onClick={() => window.open(`/chatbot?numero=${encodeURIComponent(p.conversa.numero)}`, "_blank")}>💬 Abrir conversa</Btn>}
+        <Btn variante="ghost" onClick={() => setEditando(true)}>✏️ Editar venda</Btn>
         <Btn variante="ghost" onClick={() => ir?.("contratos", { contratoId: cli.id })}>Ficha do contrato</Btn>
         <Btn onClick={() => baixar(`/api/revisional/vendas/${id}/zip?workspace=${encodeURIComponent(ws)}`, `venda-${id}.zip`, "zip")} disabled={!!ocupado}>{ocupado === "zip" ? "Montando a pasta…" : "⬇ Baixar pasta completa (ZIP)"}</Btn>
       </>}>
@@ -302,6 +308,7 @@ function PastaVenda({ ws, id, foto, onClose, onMudou, ir }: { ws: string; id: nu
         })}
       </div>
 
+      {editando && <FormVenda ws={ws} cfg={cfg} time={time} gestor={gestor} id={id} pasta={p} onClose={() => setEditando(false)} onSalvo={() => { setEditando(false); void abrir(); onMudou(); }} />}
       {aba === "resumo" && <>
         <Card titulo={faltam.length ? `Falta ${faltam.length} para ficar pronta` : "Pronta para o departamento ✅"} pad={16}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>{p.checklist.map((c: any) => <span key={c.chave} style={{ padding: "6px 10px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: c.ok ? "#ECFDF5" : "#FEF2F2", color: c.ok ? "#047857" : "#B91C1C" }}>{c.ok ? "✓" : "✗"} {c.label}</span>)}</div>
@@ -425,6 +432,71 @@ function PastaVenda({ ws, id, foto, onClose, onMudou, ir }: { ws: string; id: nu
           })()}
         </Card>
       )}
+    </Modal>
+  );
+}
+
+// Lançar uma venda nova ou editar a existente (cliente, contrato, honorários, vendedor e andamento).
+function FormVenda({ ws, cfg, time, gestor, id, pasta, onClose, onSalvo }: { ws: string; cfg: any; time: { email: string; nome: string }[]; gestor: boolean; id?: number; pasta?: any; onClose: () => void; onSalvo: (id?: number) => void }) {
+  const c = pasta?.cliente || {}, r = pasta?.revisional || {};
+  const fmt = (v: any) => (v === undefined || v === null || v === 0 || v === "" ? "" : String(v).replace(".", ","));
+  const [f, setF] = useState<Record<string, string>>({
+    nome: c.nome || "", cpf: c.cpf || "", rg: c.rg || "", telefone1: c.telefone || "", email: c.email || "", data_nascimento: c.nascimento || "",
+    endereco: c.endereco || "", cep: c.cep || "", cidade: c.cidade || "", estado: c.estado || "",
+    operadora: c.banco || pasta?.proposta?.dados?.banco || "", plano: c.modalidade || (cfg?.modalidades?.[0]?.key || "veiculo"),
+    numero_contrato: r.numero_contrato || "", data_contrato: r.data_contrato || "", valor_financiado: fmt(r.valor_financiado), prazo: fmt(r.prazo), parcela: fmt(r.parcela), parcelas_pagas: fmt(r.parcelas_pagas),
+    honorarios_entrada: fmt(r.honorarios_entrada ?? (id ? "" : cfg?.honorarios_entrada)), honorarios_exito: fmt(r.honorarios_exito ?? (id ? "" : cfg?.honorarios_exito)), observacoes: r.observacoes || "",
+    vendedor: c.vendedor_email || "", status_venda: c.etapa || "DOCUMENTACAO", motivo: "",
+  });
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState("");
+  const set = (k: string) => (e: any) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const assinada = pasta?.situacao?.chave === "assinada";
+  const inp = (k: string, extra: any = {}) => <input style={inputSm} value={f[k]} onChange={set(k)} {...extra} />;
+
+  const salvar = async () => {
+    setSalvando(true); setErro("");
+    try {
+      const corpo = {
+        workspace: ws, ...(id ? { acao: "editar" } : {}),
+        cliente: Object.fromEntries(["nome", "cpf", "rg", "telefone1", "email", "data_nascimento", "endereco", "cep", "cidade", "estado", "operadora", "plano"].map((k) => [k, f[k]])),
+        revisional: Object.fromEntries(["numero_contrato", "data_contrato", "valor_financiado", "prazo", "parcela", "parcelas_pagas", "honorarios_entrada", "honorarios_exito", "observacoes"].map((k) => [k, f[k]])),
+        ...(gestor ? { vendedor: f.vendedor } : {}), status_venda: f.status_venda, motivo: f.motivo,
+      };
+      const r2 = await api(id ? `/api/revisional/vendas/${id}` : "/api/revisional/vendas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+      const j = await r2.json();
+      onSalvo(j.id);
+    } catch (e: any) { setErro(e.message); }
+    finally { setSalvando(false); }
+  };
+
+  return (
+    <Modal titulo={id ? `Editar venda — ${c.nome}` : "Nova venda"} onClose={onClose} maxWidth={860}
+      footer={<><Btn variante="ghost" onClick={onClose}>Cancelar</Btn><Btn onClick={salvar} disabled={salvando}>{salvando ? "Salvando…" : id ? "Salvar alterações" : "Lançar venda"}</Btn></>}>
+      {!id && <Banner tipo="info">Use para o cliente que fechou fora do link de proposta. As vendas que vêm da proposta aceita ou do contrato assinado aparecem sozinhas.</Banner>}
+      {erro && <Banner tipo="warn">{erro}</Banner>}
+      <Card titulo="Cliente" pad={16}>
+        <Row><Field label="Nome completo" flex="2 1 260px">{inp("nome")}</Field><Field label="CPF" flex="1 1 150px">{inp("cpf", { inputMode: "numeric" })}</Field><Field label="RG" flex="1 1 120px">{inp("rg")}</Field></Row>
+        <Row><Field label="WhatsApp / telefone" flex="1 1 160px">{inp("telefone1", { inputMode: "tel" })}</Field><Field label="E-mail" flex="1 1 200px">{inp("email")}</Field><Field label="Nascimento" flex="0 1 160px">{inp("data_nascimento", { type: "date" })}</Field></Row>
+        <Row><Field label="Endereço" flex="2 1 260px">{inp("endereco")}</Field><Field label="CEP" flex="0 1 120px">{inp("cep")}</Field><Field label="Cidade" flex="1 1 140px">{inp("cidade")}</Field><Field label="UF" flex="0 0 70px">{inp("estado", { maxLength: 2 })}</Field></Row>
+      </Card>
+      <Card titulo="Contrato do cliente" pad={16}>
+        <Row><Field label="Banco / financeira" flex="1 1 200px">{inp("operadora")}</Field>
+          <Field label="Modalidade" flex="1 1 180px"><select style={inputSm} value={f.plano} onChange={set("plano")}>{(cfg?.modalidades || []).map((m: any) => <option key={m.key} value={m.key}>{m.icone} {m.label}</option>)}</select></Field>
+          <Field label="Nº do contrato" flex="1 1 150px">{inp("numero_contrato")}</Field><Field label="Data do contrato" flex="0 1 160px">{inp("data_contrato", { type: "date" })}</Field></Row>
+        <Row><Field label="Valor financiado (R$)" flex="1 1 140px">{inp("valor_financiado", { inputMode: "decimal" })}</Field><Field label="Prazo (meses)" flex="1 1 100px">{inp("prazo", { inputMode: "numeric" })}</Field>
+          <Field label="Parcela (R$)" flex="1 1 120px">{inp("parcela", { inputMode: "decimal" })}</Field><Field label="Parcelas pagas" flex="1 1 100px">{inp("parcelas_pagas", { inputMode: "numeric" })}</Field></Row>
+      </Card>
+      <Card titulo="Venda" pad={16}>
+        <Row>
+          {gestor && <Field label="Vendedor" flex="1 1 200px"><select style={inputSm} value={f.vendedor} onChange={set("vendedor")}><option value="">{id ? "— manter —" : "Eu mesmo"}</option>{time.map((u) => <option key={u.email} value={u.email}>{u.nome || u.email}</option>)}</select></Field>}
+          <Field label="Andamento" flex="1 1 200px"><select style={inputSm} value={f.status_venda} onChange={set("status_venda")}>{ETAPAS.map((e) => <option key={e.key} value={e.key}>{e.icone} {e.label}</option>)}</select></Field>
+          <Field label="Honorários — entrada (R$)" flex="1 1 160px">{inp("honorarios_entrada", { inputMode: "decimal" })}</Field>
+          <Field label="Êxito (% do benefício)" flex="0 1 150px">{inp("honorarios_exito", { inputMode: "decimal" })}</Field>
+        </Row>
+        <Field label="Observações"><textarea style={{ ...inputSm, minHeight: 64, resize: "vertical", fontFamily: "inherit" }} value={f.observacoes} onChange={set("observacoes")} /></Field>
+        {assinada && <Field label="Motivo da alteração (obrigatório: o contrato já está assinado)"><input style={inputSm} value={f.motivo} onChange={set("motivo")} placeholder="Ex.: cliente corrigiu o endereço" /></Field>}
+      </Card>
     </Modal>
   );
 }

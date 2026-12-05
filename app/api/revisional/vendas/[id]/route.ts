@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { respostaErroAcesso, supabaseServer } from "../../../_auth";
 import { acessoVendas, pastaVenda, registrarAcao, gestor, SEM_CACHE } from "../_vendas";
+import { editarVenda } from "../_editar";
 
 export const maxDuration = 60;
 const ETAPAS = ["NOVO", "DOCUMENTACAO", "CALCULO", "NOTIFICADO", "AJUIZADO", "ACORDO", "GANHO", "PERDIDO"];
@@ -45,6 +46,9 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
       if (!gestor(acesso)) return NextResponse.json({ error: "Só o administrador reativa uma venda cancelada." }, { status: 403 });
       const { cancelamento, ...resto } = d;
       await supabaseServer.from("proposta").update({ status_venda: "DOCUMENTACAO", dados_customizados: { ...dc, revisional: { ...resto, cancelamento_anterior: cancelamento || null, historico: hist("Venda reativada", "DOCUMENTACAO") } }, updated_at: agora }).eq("workspace_id", acesso.workspaceId).eq("id", id);
+    } else if (b.acao === "editar") {
+      const { count } = await supabaseServer.from("assinatura_wolf_sessoes").select("id", { count: "exact", head: true }).eq("workspace_id", acesso.workspaceId).eq("proposta_id", id).eq("status", "concluida");
+      return NextResponse.json({ ok: true, ...(await editarVenda(acesso, id, b, (count || 0) > 0)) }, { headers: SEM_CACHE });
     } else if (b.acao === "registrar") {
       await registrarAcao(acesso, id, String(b.texto || "ação").slice(0, 120));
     } else return NextResponse.json({ error: "Ação desconhecida" }, { status: 400 });

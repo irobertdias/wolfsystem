@@ -25,7 +25,7 @@ export async function acessoVendas(request: NextRequest, workspace?: string) {
 }
 
 type Usuario = { email: string; nome: string };
-async function equipe(ws: string): Promise<Usuario[]> {
+export async function equipe(ws: string): Promise<Usuario[]> {
   const [{ data }, { data: w }] = await Promise.all([
     supabaseServer.from("usuarios_workspace").select("email,nome").eq("workspace_id", ws),
     supabaseServer.from("workspaces").select("owner_email").eq("username", ws).maybeSingle(),
@@ -109,7 +109,9 @@ export async function listarVendas(acesso: AcessoWolf) {
   for (const r of revs) { const id = Number(r.dados?.crm_proposta_id); if (id > 0 && !revPorCliente.has(id)) revPorCliente.set(id, r); }
   const sesPorCliente = new Map<number, any[]>();
   for (const s of sessoes) { const id = Number(s.proposta_id); if (id > 0) sesPorCliente.set(id, [...(sesPorCliente.get(id) || []), s]); }
-  const ids = [...new Set([...revPorCliente.keys(), ...sesPorCliente.keys()])];
+  // Vendas lançadas à mão na aba Vendas (sem proposta por link nem contrato no sistema).
+  const { data: manuais } = await supabaseServer.from("proposta").select("id").eq("workspace_id", ws).not("dados_customizados->revisional->venda_manual", "is", null).limit(2000);
+  const ids = [...new Set([...revPorCliente.keys(), ...sesPorCliente.keys(), ...((manuais as any[]) || []).map((m) => Number(m.id))])];
   const clientes: any[] = [];
   for (let i = 0; i < ids.length; i += 200) {
     const { data, error } = await supabaseServer.from("proposta").select(COL_CLIENTE).eq("workspace_id", ws).in("id", ids.slice(i, i + 200));
