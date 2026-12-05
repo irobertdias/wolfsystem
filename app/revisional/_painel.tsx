@@ -8,6 +8,7 @@ import {
 } from "../lib/revisional";
 import { baixarPdfProposta } from "../lib/revisional-pdf";
 import Icone from "../components/a2/Icone";
+import { lerPre, type DadosExtraidos } from "../lib/revisional-extrair";
 
 type Config = {
   empresa_nome: string; empresa_cnpj: string; whatsapp_contato: string; validade_minutos: number;
@@ -105,6 +106,12 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
   const [usuarioNome, setUsuarioNome] = useState("");
   const [, setTique] = useState(0);
   const [bloqueado, setBloqueado] = useState(false);
+  // Dados vindos da conversa do WhatsApp (botão "Gerar proposta" no chat).
+  const [pre, setPre] = useState<DadosExtraidos | null>(null);
+  useEffect(() => {
+    const d = lerPre(new URLSearchParams(window.location.search).get("pre"));
+    if (d) setPre(d);
+  }, []);
 
   const carregar = useCallback(async () => {
     try {
@@ -208,8 +215,15 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
             <button onClick={() => { setEditando(null); setAba("lista"); }} className="ml-auto font-bold underline">Cancelar edição</button>
           </div>
         )}
+        {aba === "nova" && config && pre && !editando && (
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-[var(--w-50)] px-4 py-3 text-[13.5px] text-[var(--w-800)] shadow-[inset_0_0_0_1.5px_var(--w-200)]">
+            <Icone nome="raio" tamanho={16} />
+            <span>Preenchemos com o que o cliente falou na conversa{pre.nome ? <> de <b>{pre.nome}</b></> : null}. Confira os valores antes de gerar.</span>
+            <button onClick={() => { setPre(null); window.history.replaceState(null, "", window.location.pathname); }} className="ml-auto font-bold underline">Começar em branco</button>
+          </div>
+        )}
         {aba === "nova" && config && (
-          <NovaSimulacao key={editando?.id || "nova"} config={config} usuarioNome={usuarioNome} editar={editando}
+          <NovaSimulacao key={editando?.id || (pre ? "pre" : "nova")} config={config} usuarioNome={usuarioNome} editar={editando} pre={editando ? null : pre}
             onSairEdicao={() => { setEditando(null); setAba("lista"); }}
             onCriada={() => void carregar()} />
         )}
@@ -300,15 +314,31 @@ function dadosParaForm(p: PropostaLista): Record<string, any> {
   return d;
 }
 
-function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao }: { config: Config; usuarioNome: string; onCriada: () => void; editar?: PropostaLista | null; onSairEdicao?: () => void }) {
-  const [tipo, setTipo] = useState<TipoRevisional>(editar ? (editar.tipo as TipoRevisional) : "imovel");
+// Dados lidos da conversa → campos do formulário (só o que foi encontrado).
+function preParaForm(p: DadosExtraidos | null | undefined, tipo: TipoRevisional): Record<string, any> {
+  if (!p || (p.tipo && p.tipo !== tipo)) return {};
+  const f: Record<string, any> = {};
+  if (p.banco) f.banco = p.banco;
+  if (p.valor_financiado) f.valor_financiado = p.valor_financiado;
+  if (p.parcela_atual) f.parcela_atual = p.parcela_atual;
+  if (p.prazo) f.prazo = String(p.prazo);
+  if (p.pagas != null) f.pagas = String(p.pagas);
+  if (p.atrasadas != null) f.atrasadas = String(p.atrasadas);
+  if (p.data_contrato) f.data_contrato = p.data_contrato;
+  if (tipo === "veiculo") { if (p.modelo) f.modelo = p.modelo; if (p.ano) f.ano = p.ano; }
+  if (tipo === "emprestimo" && p.modalidade_emprestimo) f.modalidade_emprestimo = p.modalidade_emprestimo;
+  return f;
+}
+
+function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pre }: { config: Config; usuarioNome: string; onCriada: () => void; editar?: PropostaLista | null; onSairEdicao?: () => void; pre?: DadosExtraidos | null }) {
+  const [tipo, setTipo] = useState<TipoRevisional>(editar ? (editar.tipo as TipoRevisional) : (pre?.tipo || "imovel"));
   const [cliente, setCliente] = useState(editar
     ? { nome: editar.cliente_nome || "", documento: formatarDocumento(editar.cliente_documento || ""), telefone: editar.cliente_telefone || "" }
-    : { nome: "", documento: "", telefone: "" });
+    : { nome: pre?.nome || "", documento: pre?.documento ? formatarDocumento(pre.documento) : "", telefone: pre?.telefone || "" });
   const [consultor, setConsultor] = useState(editar?.consultor_nome || usuarioNome);
-  const [imovel, setImovel] = useState<Record<string, any>>(editar?.tipo === "imovel" ? { ...IMOVEL_VAZIO, ...dadosParaForm(editar) } : { ...IMOVEL_VAZIO, percentual_correcao: config.percentual_imovel });
-  const [veiculoForm, setVeiculoForm] = useState<Record<string, any>>(editar?.tipo === "veiculo" ? { ...VEICULO_VAZIO, ...dadosParaForm(editar) } : { ...VEICULO_VAZIO, metodo: "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo });
-  const [emprestimoForm, setEmprestimoForm] = useState<Record<string, any>>(editar?.tipo === "emprestimo" ? { ...EMPRESTIMO_VAZIO, ...dadosParaForm(editar) } : { ...EMPRESTIMO_VAZIO, metodo: "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo });
+  const [imovel, setImovel] = useState<Record<string, any>>(editar?.tipo === "imovel" ? { ...IMOVEL_VAZIO, ...dadosParaForm(editar) } : { ...IMOVEL_VAZIO, percentual_correcao: config.percentual_imovel, ...preParaForm(pre, "imovel") });
+  const [veiculoForm, setVeiculoForm] = useState<Record<string, any>>(editar?.tipo === "veiculo" ? { ...VEICULO_VAZIO, ...dadosParaForm(editar) } : { ...VEICULO_VAZIO, metodo: "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo, ...preParaForm(pre, "veiculo") });
+  const [emprestimoForm, setEmprestimoForm] = useState<Record<string, any>>(editar?.tipo === "emprestimo" ? { ...EMPRESTIMO_VAZIO, ...dadosParaForm(editar) } : { ...EMPRESTIMO_VAZIO, metodo: "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo, ...preParaForm(pre, "emprestimo") });
   // Veículo e empréstimo usam o mesmo cálculo (parcelas fixas); cada um guarda o seu formulário.
   const emprestimo = tipo === "emprestimo";
   const veiculo = emprestimo ? emprestimoForm : veiculoForm;

@@ -1,5 +1,6 @@
 "use client";
-import { Fragment, useState, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { extrairDadosConversa, camposFaltando, mensagemPedirFaltantes, codificarPre, ROTULOS, type CampoRev } from "../../lib/revisional-extrair";
 import { dataUltimaMensagem, ordenarAtendimentos, capturarPosicaoLista, restaurarPosicaoLista, type PosicaoLista, type OrdemAtendimentos } from "../../lib/ordenacao-atendimentos";
 import { criarIndiceUltimasMensagens } from "../../lib/ultima-mensagem-atendimentos";
 import { deveNotificarAtendimento } from "../../lib/notificacoes-atendimento";
@@ -10,7 +11,7 @@ import { nomeArquivoAudio, lerRespostaAudio } from "../../lib/audio-envio";
 import { validarGravacaoAudio } from "../../lib/audio-gravacao";
 import { BibliotecaMidia, PreviaBiblioteca, type AbaBiblioteca } from "./BibliotecaMidia";
 import { useWorkspace, carregarVertical } from "../../hooks/useWorkspace";
-import { vocabularioDoWorkspace } from "../../lib/vertical-workspace";
+import { vocabularioDoWorkspace, ehRevisional } from "../../lib/vertical-workspace";
 import { useConversasFixadas } from "../../hooks/useConversasFixadas";
 import { usePermissao } from "../../hooks/usePermissao";
 import { useSoftphone } from "../../hooks/useSoftphone";
@@ -419,6 +420,14 @@ export function ChatSection() {
   const [atendimentos, setAtendimentos] = useState<Atendimento[]>([]);
   const [atendimentoAtivo, setAtendimentoAtivo] = useState<Atendimento | null>(null);
   const [historico, setHistorico] = useState<Mensagem[]>([]);
+  // Revisional: dados do contrato lidos da conversa (mesmo sem a IA) → "Gerar proposta".
+  const [showDadosRev, setShowDadosRev] = useState(false);
+  const dadosRev = useMemo(() => {
+    if (!atendimentoAtivo || !ehRevisional(wsId)) return null;
+    const d = extrairDadosConversa(historico, { nome: atendimentoAtivo.nome, numero: atendimentoAtivo.numero });
+    return { d, faltando: camposFaltando(d) };
+  }, [historico, atendimentoAtivo, wsId]);
+  useEffect(() => { setShowDadosRev(false); }, [atendimentoAtivo?.numero]);
   const sincronizadorHistoricoRef = useRef<{ workspace: string; numero: string; canal?: number; atualizar: () => Promise<void> } | null>(null);
   const [enviandoMsg, setEnviandoMsg] = useState(false);
   // Trava síncrona: o state só atualiza no próximo render e permitia dois disparos
@@ -3305,7 +3314,15 @@ export function ChatSection() {
                       <button onClick={() => setShowTransferir(!showTransferir)} title="Encaminhar para fila ou atendente"
                         style={{ ...botaoToolbar(), width: "auto", padding: "0 14px", gap: 6, fontSize: 13, fontWeight: 700, color: "#334155", background: showTransferir ? "var(--w-50)" : "#F3F6F5" }}>Transferir</button>
                     )}
-                    {!isMobile && (permissoes.vendas_proprio || permissoes.vendas_equipe) && atendimentoAtivo.atendente !== "BOT" && atendimentoAtivo.status !== "pendente" && (
+                    {dadosRev && (
+                      <button onClick={() => { setShowDadosRev(!showDadosRev); setShowTransferir(false); }}
+                        title="Ver os dados do contrato que o cliente já passou e gerar a proposta"
+                        style={{ background: showDadosRev ? "var(--w-100)" : "var(--w-50)", border: "none", color: "var(--w-700)", cursor: "pointer", fontSize: 13, fontWeight: 800, height: 40, padding: isMobile ? "0 10px" : "0 14px", borderRadius: 11, display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+                        <Icone nome="raio" tamanho={15} />{!isMobile && "Gerar proposta"}
+                        {dadosRev.faltando.length > 0 && <span style={{ background: "#FEF3C7", color: "#92400E", borderRadius: 99, fontSize: 11, fontWeight: 800, padding: "1px 7px" }}>{dadosRev.faltando.length}</span>}
+                      </button>
+                    )}
+                    {!dadosRev && !isMobile && (permissoes.vendas_proprio || permissoes.vendas_equipe) && atendimentoAtivo.atendente !== "BOT" && atendimentoAtivo.status !== "pendente" && (
                       <button onClick={() => window.open(`/crm/proposta?nome=${encodeURIComponent(atendimentoAtivo.nome)}&numero=${encodeURIComponent(numeroSanitizado(atendimentoAtivo.numero))}`, "_blank")}
                         title="Finalizar venda — abre a tela de proposta em nova aba"
                         style={{ background: "var(--w-50)", border: "none", color: "var(--w-700)", cursor: "pointer", fontSize: 13, fontWeight: 800, height: 40, padding: "0 14px", borderRadius: 11, display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
@@ -3343,7 +3360,7 @@ export function ChatSection() {
                           <span style={{ fontSize: 16 }}>↗️</span> Encaminhar
                         </button>
                       )}
-                      {(permissoes.vendas_proprio || permissoes.vendas_equipe) && atendimentoAtivo.atendente !== "BOT" && atendimentoAtivo.status !== "pendente" && (
+                      {!dadosRev && (permissoes.vendas_proprio || permissoes.vendas_equipe) && atendimentoAtivo.atendente !== "BOT" && atendimentoAtivo.status !== "pendente" && (
                         <button onClick={() => { window.open(`/crm/proposta?nome=${encodeURIComponent(atendimentoAtivo.nome)}&numero=${encodeURIComponent(numeroSanitizado(atendimentoAtivo.numero))}`, "_blank"); setShowMenuMobileChat(false); }}
                           style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", background: "#16a34a22", border: "none", color: "var(--w-600)", padding: "10px 14px", fontSize: 13, cursor: "pointer", textAlign: "left", borderRadius: 6, fontWeight: "bold", marginTop: 4 }}
                           onMouseEnter={e => e.currentTarget.style.background = "#16a34a44"} onMouseLeave={e => e.currentTarget.style.background = "#16a34a22"}>
@@ -3360,6 +3377,55 @@ export function ChatSection() {
                     </div>
                   </>
                 )}
+                {showDadosRev && dadosRev && (() => {
+                  const { d, faltando } = dadosRev;
+                  const campos: CampoRev[] = ["tipo", "nome", "documento", "banco", "valor_financiado", "parcela_atual", "prazo", "pagas", "atrasadas", ...(d.tipo === "veiculo" ? ["modelo", "ano"] as CampoRev[] : []), "data_contrato"];
+                  const mostrar = (k: CampoRev) => {
+                    const v = d[k];
+                    if (v === undefined || v === "") return null;
+                    if (k === "valor_financiado" || k === "parcela_atual") return Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+                    if (k === "tipo") return v === "veiculo" ? "Veículo" : v === "imovel" ? "Imóvel" : "Empréstimo";
+                    if (k === "data_contrato") { const [a, m] = String(v).split("-"); return `${m}/${a}`; }
+                    return String(v);
+                  };
+                  const pedir = mensagemPedirFaltantes(d);
+                  return (
+                    <>
+                      <div onClick={() => setShowDadosRev(false)} style={{ position: "fixed", inset: 0, zIndex: 109 }} />
+                      <div style={{ position: "absolute", top: 48, right: 0, background: "#FFFFFF", borderRadius: 14, padding: 14, zIndex: 110, width: 300, maxHeight: 480, overflowY: "auto", boxShadow: "0 2px 4px rgba(16,24,40,.06), 0 20px 40px -12px rgba(16,24,40,.28)" }}>
+                        <div style={{ display: "flex", alignItems: "center", marginBottom: 4 }}>
+                          <span style={{ fontSize: 13.5, fontWeight: 800, color: "#0F172A" }}>Dados do cliente</span>
+                          <span style={{ marginLeft: "auto", fontSize: 11, fontWeight: 800, borderRadius: 99, padding: "2px 8px", background: faltando.length ? "#FEF3C7" : "var(--w-50)", color: faltando.length ? "#92400E" : "var(--w-700)" }}>
+                            {faltando.length ? `falta ${faltando.length}` : "completo"}
+                          </span>
+                        </div>
+                        <p style={{ margin: "0 0 10px", fontSize: 11.5, color: "#64748B" }}>Lido da conversa. Você confere tudo antes de gerar.</p>
+                        {campos.map((k) => {
+                          const v = mostrar(k);
+                          return (
+                            <div key={k} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderTop: "1px solid #F1F5F4", fontSize: 12.5 }}>
+                              <span style={{ width: 16, height: 16, borderRadius: 99, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 900, background: v ? "var(--w-500)" : "#E2E8F0", color: v ? "#FFFFFF" : "#94A3B8" }}>{v ? "✓" : "–"}</span>
+                              <span style={{ color: "#64748B" }}>{ROTULOS[k]}</span>
+                              <b style={{ marginLeft: "auto", color: v ? "#0F172A" : "#CBD5E1", textAlign: "right", maxWidth: 150, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v || "—"}</b>
+                            </div>
+                          );
+                        })}
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 12 }}>
+                          <button onClick={() => { window.open(`/crm/propostas-revisional?pre=${codificarPre(d)}`, "_blank"); setShowDadosRev(false); }}
+                            style={{ background: "linear-gradient(140deg, var(--w-500), var(--w-600))", border: "none", color: "#FFFFFF", cursor: "pointer", fontSize: 13, fontWeight: 800, height: 38, borderRadius: 10, boxShadow: "0 8px 18px -8px rgba(5,150,105,.75)" }}>
+                            Abrir proposta preenchida
+                          </button>
+                          {pedir && (
+                            <button onClick={() => { setMensagem(pedir); setShowDadosRev(false); }} title="Coloca no campo de mensagem uma pergunta pedindo só o que falta (você revisa e envia)"
+                              style={{ background: "#F3F6F5", border: "none", color: "#334155", cursor: "pointer", fontSize: 12.5, fontWeight: 700, height: 36, borderRadius: 10 }}>
+                              Pedir o que falta ao cliente
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
                 {showTransferir && (
                   <div style={{ position: "absolute", top: 48, right: 0, background: "#FFFFFF", borderRadius: 14, padding: 12, zIndex: 110, width: 270, maxHeight: 440, overflowY: "auto", boxShadow: "0 2px 4px rgba(16,24,40,.06), 0 20px 40px -12px rgba(16,24,40,.28)" }}>
                     <p style={{ color: "var(--w-700)", fontSize: 12, fontWeight: "bold", margin: "0 0 8px", letterSpacing: 0.5 }}>Encaminhar para fila</p>
