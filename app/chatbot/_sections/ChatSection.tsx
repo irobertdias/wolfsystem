@@ -2852,6 +2852,21 @@ export function ChatSection() {
     } catch (e) { console.warn("Falha ao marcar visualizado_em (não bloqueia uso):", e); }
   };
 
+  // Abre a conversa pedida no endereço (?numero=…): botão "Abrir conversa" da pasta da venda e toque na notificação.
+  const numeroPedidoRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const n = new URLSearchParams(window.location.search).get("numero");
+    if (n) numeroPedidoRef.current = n.replace(/\D/g, "");
+  }, []);
+  useEffect(() => {
+    const pedido = numeroPedidoRef.current;
+    if (!pedido || !atendimentos.length) return;
+    const fim = pedido.slice(-8), ddd = (pedido.startsWith("55") && pedido.length >= 12 ? pedido.slice(2) : pedido).slice(0, 2);
+    const alvo = atendimentos.find((a) => { const d = String(a.numero || "").replace(/\D/g, ""); const semPais = d.startsWith("55") && d.length >= 12 ? d.slice(2) : d; return d.endsWith(fim) && semPais.slice(0, 2) === ddd; });
+    if (alvo) { numeroPedidoRef.current = null; void abrirAtendimento(alvo); }
+  }, [atendimentos]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const tempoRelativo = (data: string) => { const d = Math.floor((Date.now() - new Date(data).getTime()) / 60000); return d < 1 ? "agora" : d < 60 ? `${d}min` : d < 1440 ? `${Math.floor(d/60)}h` : `${Math.floor(d/1440)}d`; };
   const horaMsg = (data: string) => new Date(data).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
   const dataHoraMsg = (data: string) => new Date(data).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });

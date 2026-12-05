@@ -11,6 +11,7 @@ import Relatorios from "./_sections/Relatorios";
 import ConfigRevisional from "./_sections/ConfigRevisional";
 import Clientes from "./_sections/Clientes";
 import PreVenda from "./_sections/PreVenda";
+import Vendas from "./_sections/Vendas";
 import { temPericia } from "../../lib/pericia/model";
 
 import Icone from "../../components/a2/Icone";
@@ -27,6 +28,7 @@ const GRUPOS: Grupo[] = [
     { key: "painel",    label: "Painel financeiro", icone: "grafico" },
     { key: "andamento", label: "Funil",             icone: "funil" },
     { key: "clientes",  label: "Clientes",          icone: "usuarios" },
+    { key: "vendas",    label: "Vendas",            icone: "dinheiro" },
     { key: "prevenda",  label: "Pré-Venda",         icone: "documento", soPreVenda: true },
   ]},
   { nome: "Contratos", itens: [
@@ -52,6 +54,7 @@ const SECTIONS: Record<string, React.ComponentType<any>> = {
   config: ConfigRevisional,
   clientes: Clientes,
   prevenda: PreVenda,
+  vendas: Vendas,
 };
 
 const LABELS: Record<string, string> = Object.fromEntries(GRUPOS.flatMap((g) => g.itens.map((i) => [i.key, i.label])));

@@ -53,6 +53,7 @@ export type ConfigRevisional = {
   honorarios_exito: number;    // % sobre o benefício
   honorarios_parcelas: number; // nº de parcelas da entrada
   repeticao_dobro: boolean;    // devolução em dobro do pago a maior
+  comissao_pct?: number;       // comissão do vendedor (% dos honorários recebidos)
   modelo_contrato?: string;    // texto do contrato com {marcadores}; vazio = modelo padrão
   modelos_contrato?: { nome: string; texto: string; descricao?: string; padrao?: boolean; tipo?: "veiculo" | "imovel" | "emprestimo" | ("veiculo" | "imovel" | "emprestimo")[] }[]; // vários modelos nomeados (o vendedor escolhe no "Gerar contrato")
 };

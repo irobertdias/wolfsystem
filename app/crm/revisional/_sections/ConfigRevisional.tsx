@@ -10,7 +10,7 @@ const fmt = (v: any) => String(v ?? "").replace(".", ",");
 export default function ConfigRevisionalSection({ dados }: any) {
   const { wsId, cfg, carregar } = dados;
   const [mods, setMods] = useState<(Modalidade & { taxaTxt: string })[]>([]);
-  const [geral, setGeral] = useState({ fator: "", entrada: "", exito: "", parcelas: "", dobro: false });
+  const [geral, setGeral] = useState({ fator: "", entrada: "", exito: "", parcelas: "", dobro: false, comissao: "" });
   const [aviso, setAviso] = useState("");
   const [salvando, setSalvando] = useState(false);
   // vários modelos nomeados; o vendedor escolhe qual usar no "Gerar contrato"
@@ -24,7 +24,7 @@ export default function ConfigRevisionalSection({ dados }: any) {
 
   useEffect(() => {
     setMods(cfg.modalidades.map((m: Modalidade) => ({ ...m, taxaTxt: fmt(m.taxaMedia) })));
-    setGeral({ fator: fmt(cfg.fator_abusividade), entrada: fmt(cfg.honorarios_entrada), exito: fmt(cfg.honorarios_exito), parcelas: String(cfg.honorarios_parcelas), dobro: !!cfg.repeticao_dobro });
+    setGeral({ fator: fmt(cfg.fator_abusividade), entrada: fmt(cfg.honorarios_entrada), exito: fmt(cfg.honorarios_exito), parcelas: String(cfg.honorarios_parcelas), dobro: !!cfg.repeticao_dobro, comissao: fmt(cfg.comissao_pct || 0) });
     setModelos(modelosDoWorkspace(cfg));
     setAtivo(0);
   }, [cfg]);
@@ -34,6 +34,8 @@ export default function ConfigRevisionalSection({ dados }: any) {
   const salvar = async () => {
     setSalvando(true); setAviso("");
     const novo: ConfigRevisional = {
+      ...cfg,
+      comissao_pct: Math.max(0, num(geral.comissao)),
       modalidades: mods.filter((m) => m.label.trim()).map(({ taxaTxt, ...m }) => ({ ...m, label: m.label.trim(), taxaMedia: num(taxaTxt) })),
       fator_abusividade: num(geral.fator) || 1.5,
       honorarios_entrada: num(geral.entrada),
@@ -78,6 +80,7 @@ export default function ConfigRevisionalSection({ dados }: any) {
           <Field label="Entrada (R$)" flex="1 1 160px"><input style={inputSm} inputMode="decimal" value={geral.entrada} onChange={(e) => setGeral({ ...geral, entrada: e.target.value })} /></Field>
           <Field label="Parcelas da entrada" flex="1 1 160px"><input style={inputSm} inputMode="numeric" value={geral.parcelas} onChange={(e) => setGeral({ ...geral, parcelas: e.target.value })} /></Field>
           <Field label="Êxito (% do benefício)" flex="1 1 160px"><input style={inputSm} inputMode="decimal" value={geral.exito} onChange={(e) => setGeral({ ...geral, exito: e.target.value })} /></Field>
+          <Field label="Comissão do vendedor (% dos honorários)" flex="1 1 200px"><input style={inputSm} inputMode="decimal" value={geral.comissao} onChange={(e) => setGeral({ ...geral, comissao: e.target.value })} placeholder="0" /></Field>
         </Row>
       </Card>
 

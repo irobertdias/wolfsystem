@@ -1,0 +1,302 @@
+"use client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { supabase } from "../../../lib/supabase";
+import { Page, PageHeader, Stats, Stat, Table, Vazio, Btn, Modal, Field, Row, Pill, Banner, Card, inputSm, tdStyle, C } from "../../financeiro/_sections/_ui";
+import { ETAPAS, etapa, brl, dataBR } from "../_dados";
+import { certificadoHtml } from "../../../lib/revisional-certificado";
+
+// ═══════════════════════════════════════════════════════════════════════
+// Vendas do revisional — "pasta da venda": tudo de cada cliente que fechou
+// (proposta, contrato, selfie e evidências, documentos, Pré-Venda,
+// honorários, andamento), como a aba Vendas do telecom.
+// ═══════════════════════════════════════════════════════════════════════
+
+async function auth() {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new Error("Sua sessão expirou. Entre novamente.");
+  return { Authorization: `Bearer ${session.access_token}` };
+}
+async function api(url: string, init?: RequestInit) {
+  const r = await fetch(url, { ...init, cache: "no-store", headers: { ...(init?.headers || {}), ...(await auth()) } });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "Falha na consulta"); }
+  return r;
+}
+async function blobUrl(url: string) { const r = await api(url); return URL.createObjectURL(await r.blob()); }
+const quando = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
+
+const AVISO_ETAPA: Record<string, string> = {
+  DOCUMENTACAO: "Oi, {nome}! 😊 Recebemos tudo e seu processo já está na fase de documentação. Qualquer coisa, estamos por aqui.",
+  CALCULO: "Oi, {nome}! Seu contrato está na fase de cálculo/perícia. Assim que terminarmos, te aviso por aqui. 🧮",
+  NOTIFICADO: "Oi, {nome}! Já notificamos o banco sobre o seu contrato. Agora é aguardar a resposta — te mantenho informado. ✉️",
+  AJUIZADO: "Oi, {nome}! Seu processo foi protocolado. Te aviso a cada novidade. ⚖️",
+  ACORDO: "Oi, {nome}! Boa notícia: estamos negociando um acordo com o banco. Em breve te passo os detalhes. 🤝",
+  GANHO: "Oi, {nome}! 🎉 Seu processo foi concluído com êxito! Obrigado pela confiança.",
+};
+
+export default function Vendas({ dados, ir }: any) {
+  const ws: string = dados?.wsId || "";
+  const cfg = dados?.cfg || {};
+  const [vendas, setVendas] = useState<any[]>([]);
+  const [gestor, setGestor] = useState(false);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState("");
+  const [busca, setBusca] = useState("");
+  const [filtro, setFiltro] = useState("");
+  const [vendedor, setVendedor] = useState("");
+  const [aberta, setAberta] = useState<number | null>(null);
+
+  const carregar = useCallback(async () => {
+    if (!ws) return;
+    setCarregando(true);
+    try { const j = await (await api(`/api/revisional/vendas?workspace=${encodeURIComponent(ws)}`)).json(); setVendas(j.vendas || []); setGestor(!!j.gestor); setErro(""); }
+    catch (e: any) { setErro(e.message); }
+    finally { setCarregando(false); }
+  }, [ws]);
+  useEffect(() => { void carregar(); }, [carregar]);
+
+  const vendedores = useMemo(() => [...new Set(vendas.map((v) => v.vendedor))].sort(), [vendas]);
+  const lista = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    return vendas.filter((v) => (!filtro || v.situacao.chave === filtro) && (!vendedor || v.vendedor === vendedor)
+      && (!q || `${v.cliente} ${v.cpf} ${v.telefone} ${v.banco}`.toLowerCase().includes(q)));
+  }, [vendas, busca, filtro, vendedor]);
+  const ativas = lista.filter((v) => v.situacao.chave !== "cancelada");
+  const pct = Number(cfg.comissao_pct || 0);
+
+  return (
+    <Page>
+      <PageHeader icone="💼" titulo="Vendas" subtitulo="Cada cliente que fechou, com proposta, contrato, selfie, documentos e Pré-Venda numa pasta só" acao={<Btn variante="ghost" onClick={() => void carregar()} disabled={carregando}>{carregando ? "Atualizando…" : "↻ Atualizar"}</Btn>} />
+      <Stats>
+        <Stat label="Contratos assinados" valor={ativas.filter((v) => v.situacao.chave === "assinada").length} icone="✍️" cor={C.green} />
+        <Stat label="Aguardando assinatura" valor={ativas.filter((v) => v.situacao.chave === "assinando").length} icone="⏳" cor={C.amber} />
+        <Stat label="Honorários fechados" valor={brl(ativas.reduce((s, v) => s + (v.honorarios || 0), 0))} icone="💰" cor={C.blue} />
+        <Stat label={pct ? `Recebido · comissão ${pct}%` : "Honorários recebidos"} valor={brl(ativas.reduce((s, v) => s + (v.recebido || 0), 0))} icone="✅" cor={C.slate} sub={pct ? `comissão ${brl(ativas.reduce((s, v) => s + (v.recebido || 0), 0) * pct / 100)}` : undefined} />
+      </Stats>
+      {erro && <Banner tipo="warn">{erro}</Banner>}
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar cliente, CPF, telefone ou banco" style={{ ...inputSm, flex: "1 1 260px", width: "auto" }} />
+        <select value={filtro} onChange={(e) => setFiltro(e.target.value)} style={{ ...inputSm, width: 210 }}>
+          <option value="">Todas as situações</option><option value="assinada">Contrato assinado</option><option value="assinando">Aguardando assinatura</option><option value="aceita">Proposta aceita</option><option value="cancelada">Canceladas</option>
+        </select>
+        {gestor && vendedores.length > 1 && <select value={vendedor} onChange={(e) => setVendedor(e.target.value)} style={{ ...inputSm, width: 200 }}><option value="">Todos os vendedores</option>{vendedores.map((v) => <option key={v}>{v}</option>)}</select>}
+      </div>
+      <Table cols={[{ label: "Cliente" }, { label: "Vendedor" }, { label: "Banco" }, { label: "Honorários", align: "right" }, ...(pct ? [{ label: "Comissão", align: "right" as const }] : []), { label: "Situação" }, { label: "Andamento" }, { label: "Data" }]}
+        empty={carregando && !vendas.length ? <span style={{ color: "#94A3B8" }}>Carregando…</span> : lista.length === 0 ? <Vazio icone="💼" titulo={vendas.length ? "Nenhuma venda encontrada" : "Nenhuma venda ainda"} sub={vendas.length ? "Mude a busca ou os filtros." : "Quando um cliente aceitar a proposta ou assinar o contrato, a venda aparece aqui sozinha."} /> : undefined}>
+        {lista.map((v) => { const e = etapa(v.etapa); return (
+          <tr key={v.id} style={{ cursor: "pointer" }} onClick={() => setAberta(v.id)}>
+            <td style={tdStyle}><div style={{ fontWeight: 700 }}>{v.cliente}{v.tem_selfie ? " 🤳" : ""}</div><div style={{ fontSize: 12, color: "#94A3B8" }}>{v.cpf || v.telefone || "—"}</div></td>
+            <td style={tdStyle}>{v.vendedor}</td>
+            <td style={tdStyle}>{v.banco || "—"}</td>
+            <td style={{ ...tdStyle, textAlign: "right", fontWeight: 700 }}>{v.honorarios ? brl(v.honorarios) : "—"}</td>
+            {pct ? <td style={{ ...tdStyle, textAlign: "right" }}>{v.recebido ? brl(v.recebido * pct / 100) : "—"}</td> : null}
+            <td style={tdStyle}><Pill texto={v.situacao.label} cor={v.situacao.cor} /></td>
+            <td style={tdStyle}><Pill texto={`${e.icone} ${e.label}`} cor={e.cor} /></td>
+            <td style={{ ...tdStyle, whiteSpace: "nowrap" }}>{dataBR(v.data)}</td>
+          </tr>
+        ); })}
+      </Table>
+      {aberta && <PastaVenda ws={ws} id={aberta} onClose={() => setAberta(null)} onMudou={carregar} ir={ir} />}
+    </Page>
+  );
+}
+
+const ABAS = [["resumo", "Resumo"], ["contrato", "Contrato e evidências"], ["documentos", "Documentos"], ["proposta", "Proposta"], ["prevenda", "Pré-Venda"], ["historico", "Histórico"]] as const;
+
+function PastaVenda({ ws, id, onClose, onMudou, ir }: { ws: string; id: number; onClose: () => void; onMudou: () => void; ir: any }) {
+  const [p, setP] = useState<any>(null);
+  const [erro, setErro] = useState("");
+  const [aba, setAba] = useState<(typeof ABAS)[number][0]>("resumo");
+  const [ocupado, setOcupado] = useState("");
+  const [imgs, setImgs] = useState<Record<string, string>>({});
+  const [docs, setDocs] = useState<Record<string, string>>({});
+  const [novaEtapa, setNovaEtapa] = useState("");
+  const [avisar, setAvisar] = useState(true);
+  const [textoAviso, setTextoAviso] = useState("");
+
+  const abrir = useCallback(async () => {
+    try { const j = await (await api(`/api/revisional/vendas/${id}?workspace=${encodeURIComponent(ws)}`)).json(); setP(j); setErro(""); }
+    catch (e: any) { setErro(e.message); }
+  }, [id, ws]);
+  useEffect(() => { void abrir(); }, [abrir]);
+
+  // Evidências (selfie etc.) e documentos só são baixados quando a aba é aberta.
+  useEffect(() => {
+    if (!p || aba !== "contrato") return;
+    for (const c of p.contratos) for (const s of c.signatarios) for (const tipo of ["selfie", "documento_frente", "documento_verso", "assinatura"]) {
+      const k = `${c.id}:${s.id}:${tipo}`;
+      if (!s.tem[tipo] || imgs[k]) continue;
+      blobUrl(`/api/revisional/vendas/evidencia?workspace=${encodeURIComponent(ws)}&sessao=${c.id}&signatario=${s.id}&tipo=${tipo}`).then((u) => setImgs((x) => ({ ...x, [k]: u }))).catch(() => {});
+    }
+  }, [p, aba]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!p || aba !== "documentos") return;
+    for (const d of p.documentos) if (d.tipo === "imagem" && !docs[d.arquivo]) blobUrl(`/api/whatsapp-media?filename=${encodeURIComponent(d.arquivo)}&workspaceId=${encodeURIComponent(ws)}`).then((u) => setDocs((x) => ({ ...x, [d.arquivo]: u }))).catch(() => {});
+  }, [p, aba]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const baixar = async (url: string, nome: string, chave: string) => {
+    setOcupado(chave);
+    try { const r = await api(url); const b = await r.blob(); const u = URL.createObjectURL(b); const a = document.createElement("a"); a.href = u; a.download = r.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+    catch (e: any) { alert(e.message); }
+    finally { setOcupado(""); }
+  };
+  const verArquivo = async (url: string) => { try { window.open(await blobUrl(url), "_blank"); } catch (e: any) { alert(e.message); } };
+
+  const certificado = async (c: any) => {
+    const local: Record<string, string> = {};
+    for (const s of c.signatarios) for (const tipo of ["selfie", "documento_frente", "documento_verso", "assinatura"]) {
+      if (!s.tem[tipo]) continue;
+      try {
+        const r = await api(`/api/revisional/vendas/evidencia?workspace=${encodeURIComponent(ws)}&sessao=${c.id}&signatario=${s.id}&tipo=${tipo}`);
+        const b = await r.blob();
+        local[`${s.id}:${tipo}`] = await new Promise<string>((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.readAsDataURL(b); });
+      } catch {}
+    }
+    const html = certificadoHtml(p, c, (sid, tipo) => local[`${sid}:${tipo}`] || "");
+    const w = window.open("", "_blank");
+    if (!w) { alert("Libere as janelas (pop-up) para abrir o certificado."); return; }
+    w.document.write(html.replace("</main>", `<p style="text-align:center;margin-top:18px"><button onclick="print()" style="padding:10px 18px;border-radius:10px;border:0;background:#059669;color:#fff;font-weight:700;cursor:pointer">Salvar em PDF / imprimir</button></p></main>`));
+    w.document.close();
+    void api(`/api/revisional/vendas/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, acao: "registrar", texto: "abriu o certificado de assinatura" }) }).catch(() => {});
+  };
+
+  const acao = async (corpo: any) => {
+    setOcupado(corpo.acao);
+    try { await api(`/api/revisional/vendas/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, ...corpo }) }); await abrir(); onMudou(); return true; }
+    catch (e: any) { alert(e.message); return false; }
+    finally { setOcupado(""); }
+  };
+
+  const mudarEtapa = async () => {
+    if (!novaEtapa) return;
+    const ok = await acao({ acao: "etapa", etapa: novaEtapa, nota: `Andamento: ${etapa(novaEtapa).label}` });
+    if (ok && avisar && textoAviso.trim() && p.conversa?.canal_id) {
+      try { await fetch("/api/whatsapp?rota=enviar", { method: "POST", headers: { "Content-Type": "application/json", ...(await auth()) }, body: JSON.stringify({ numero: p.conversa.numero, mensagem: textoAviso.trim(), canalId: p.conversa.canal_id, workspaceId: ws }) }); }
+      catch { alert("A etapa foi salva, mas o aviso no WhatsApp não foi enviado."); }
+    }
+    setNovaEtapa("");
+  };
+
+  if (!p) return <Modal titulo="Pasta da venda" onClose={onClose} maxWidth={980}>{erro ? <Banner tipo="warn">{erro}</Banner> : <div style={{ color: "#94A3B8", padding: 20 }}>Abrindo a pasta…</div>}</Modal>;
+
+  const cli = p.cliente, e = etapa(cli.etapa), faltam = p.checklist.filter((c: any) => !c.ok);
+  const info = (l: string, v: any) => <div style={{ flex: "1 1 170px", minWidth: 0 }}><div style={{ fontSize: 12, color: "#94A3B8", fontWeight: 700 }}>{l}</div><div style={{ fontSize: 13.5, color: "#0F172A", fontWeight: 600, overflowWrap: "anywhere" }}>{v || "—"}</div></div>;
+
+  return (
+    <Modal titulo={`Pasta da venda — ${cli.nome}`} onClose={onClose} maxWidth={1020}
+      footer={<>
+        {p.conversa && <Btn variante="ghost" onClick={() => window.open(`/chatbot?numero=${encodeURIComponent(p.conversa.numero)}`, "_blank")}>💬 Abrir conversa</Btn>}
+        <Btn variante="ghost" onClick={() => ir?.("contratos", { contratoId: cli.id })}>Ficha do contrato</Btn>
+        <Btn onClick={() => baixar(`/api/revisional/vendas/${id}/zip?workspace=${encodeURIComponent(ws)}`, `venda-${id}.zip`, "zip")} disabled={!!ocupado}>{ocupado === "zip" ? "Montando a pasta…" : "⬇ Baixar pasta completa (ZIP)"}</Btn>
+      </>}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <Pill texto={p.situacao.label} cor={p.situacao.cor} /><Pill texto={`${e.icone} ${e.label}`} cor={e.cor} />
+        <span style={{ fontSize: 12.5, color: "#64748B" }}>Vendedor: <b>{cli.vendedor}</b></span>
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", borderBottom: "1px solid #EEF2F1", paddingBottom: 8 }}>
+        {ABAS.map(([k, l]) => <button key={k} onClick={() => setAba(k)} style={{ border: 0, cursor: "pointer", borderRadius: 10, padding: "8px 12px", fontSize: 13, fontWeight: 800, background: aba === k ? "var(--w-50)" : "transparent", color: aba === k ? "var(--w-700)" : "#64748B" }}>{l}</button>)}
+      </div>
+
+      {aba === "resumo" && <>
+        <Card titulo={faltam.length ? `Checklist — falta ${faltam.length}` : "Checklist — pronta para o departamento ✅"} pad={16}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>{p.checklist.map((c: any) => <span key={c.chave} style={{ padding: "6px 10px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: c.ok ? "#ECFDF5" : "#FEF2F2", color: c.ok ? "#047857" : "#B91C1C" }}>{c.ok ? "✓" : "✗"} {c.label}</span>)}</div>
+        </Card>
+        <Card titulo="Cliente" pad={16}>
+          <Row>{info("CPF", cli.cpf)}{info("RG", cli.rg)}{info("Telefone", cli.telefone)}{info("E-mail", cli.email)}</Row>
+          <Row>{info("Endereço", [cli.endereco, cli.cidade, cli.estado].filter(Boolean).join(", "))}{info("CEP", cli.cep)}{info("Banco", cli.banco || p.proposta?.dados?.banco)}{info("Nascimento", dataBR(cli.nascimento))}</Row>
+        </Card>
+        <Card titulo="Andamento" pad={16}>
+          {p.revisional?.cancelamento ? <>
+            <Banner tipo="warn">Venda cancelada em {quando(p.revisional.cancelamento.em)} por {p.revisional.cancelamento.por}: {p.revisional.cancelamento.motivo}</Banner>
+            {p.pode_gerir && <Btn variante="ghost" disabled={!!ocupado} onClick={() => acao({ acao: "reativar" })}>Reativar venda</Btn>}
+          </> : <>
+            <Row>
+              <Field label="Mover para" flex="1 1 220px"><select style={inputSm} value={novaEtapa} onChange={(ev) => { setNovaEtapa(ev.target.value); setTextoAviso((AVISO_ETAPA[ev.target.value] || "").replace("{nome}", String(cli.nome || "").split(" ")[0])); }}><option value="">Escolha a etapa…</option>{ETAPAS.filter((x) => x.key !== cli.etapa).map((x) => <option key={x.key} value={x.key}>{x.icone} {x.label}</option>)}</select></Field>
+            </Row>
+            {novaEtapa && <>
+              {p.conversa?.canal_id ? <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: "#334155" }}><input type="checkbox" checked={avisar} onChange={(ev) => setAvisar(ev.target.checked)} /> Avisar o cliente no WhatsApp</label> : <div style={{ fontSize: 12.5, color: "#94A3B8" }}>Sem conversa no WhatsApp para avisar o cliente.</div>}
+              {avisar && p.conversa?.canal_id && <textarea style={{ ...inputSm, minHeight: 70, fontFamily: "inherit" }} value={textoAviso} onChange={(ev) => setTextoAviso(ev.target.value)} />}
+              <div><Btn onClick={mudarEtapa} disabled={!!ocupado}>{ocupado === "etapa" ? "Salvando…" : "Salvar andamento"}</Btn></div>
+            </>}
+            <div style={{ borderTop: "1px solid #F1F5F4", paddingTop: 10 }}><Btn variante="danger" disabled={!!ocupado} onClick={() => { const m = prompt("Motivo do cancelamento da venda:"); if (m && m.trim().length >= 3) void acao({ acao: "cancelar", motivo: m.trim() }); }}>Cancelar venda</Btn></div>
+          </>}
+        </Card>
+      </>}
+
+      {aba === "contrato" && (p.contratos.length === 0 ? <Vazio icone="📄" titulo="Nenhum contrato gerado ainda" sub="Gere o contrato pela tela de Contratos ou pela conversa." /> : p.contratos.map((c: any) => (
+        <Card key={c.id} titulo={`${c.contrato_nome || "Contrato"} — ${c.status === "concluida" ? "assinado" : c.status}`} pad={16}
+          acao={<div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {c.status === "concluida" && <Btn variante="ghost" onClick={() => verArquivo(`/api/contratos/${c.id}/arquivo?workspaceId=${encodeURIComponent(ws)}&visualizar=1`)}>Ver PDF assinado</Btn>}
+            <Btn variante="ghost" onClick={() => certificado(c)}>📜 Certificado de assinatura</Btn>
+          </div>}>
+          <div style={{ fontSize: 12.5, color: "#64748B" }}>Criado em {quando(c.created_at)}{c.concluida_em ? ` · concluído em ${quando(c.concluida_em)}` : ""}</div>
+          {c.signatarios.map((s: any) => (
+            <div key={s.id} style={{ border: "1px solid #EEF2F1", borderRadius: 14, padding: 14, display: "flex", gap: 14, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {(["selfie", "documento_frente", "documento_verso", "assinatura"] as const).filter((t) => s.tem[t]).map((t) => (
+                  <figure key={t} style={{ margin: 0, width: 120 }}>
+                    {imgs[`${c.id}:${s.id}:${t}`] ? <img src={imgs[`${c.id}:${s.id}:${t}`]} alt={t} onClick={() => window.open(imgs[`${c.id}:${s.id}:${t}`], "_blank")} style={{ width: 120, height: 120, objectFit: "cover", borderRadius: 10, border: "1px solid #E2E8F0", cursor: "zoom-in", background: "#F8FAFC" }} /> : <div style={{ width: 120, height: 120, borderRadius: 10, background: "#F1F5F4", display: "grid", placeItems: "center", color: "#94A3B8", fontSize: 12 }}>carregando…</div>}
+                    <figcaption style={{ fontSize: 11, color: "#64748B", marginTop: 3 }}>{{ selfie: "Selfie", documento_frente: "Documento (frente)", documento_verso: "Documento (verso)", assinatura: "Assinatura" }[t]}</figcaption>
+                  </figure>
+                ))}
+              </div>
+              <div style={{ flex: "1 1 280px", fontSize: 12.5, color: "#334155", lineHeight: 1.7 }}>
+                <b style={{ fontSize: 13.5 }}>{s.papel_label || s.papel} — {s.nome}</b><br />
+                {s.status === "concluida" ? `✅ Assinou em ${quando(s.assinatura_em)}` : `⏳ ${s.status}`}<br />
+                IP: <b>{s.ip || "—"}</b> · Localização: {s.latitude && s.longitude ? <a href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`} target="_blank" rel="noreferrer">ver no mapa</a> : "não informada"}<br />
+                Código de verificação: {s.otp_confirmado_em ? `confirmado (${s.otp_meio || ""})` : "não exigido"} · Biometria: {s.biometria === "selfie_evidencia" ? "selfie no ato" : s.biometria || "—"}
+              </div>
+            </div>
+          ))}
+        </Card>
+      )))}
+
+      {aba === "documentos" && (p.documentos.length === 0 ? <Vazio icone="📎" titulo="O cliente ainda não mandou documentos no WhatsApp" sub="Fotos e PDFs que ele enviar na conversa aparecem aqui sozinhos." /> : (
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          {p.documentos.map((d: any, i: number) => (
+            <figure key={i} style={{ margin: 0, width: 150 }}>
+              {d.tipo === "imagem" ? (docs[d.arquivo] ? <img src={docs[d.arquivo]} alt="" onClick={() => window.open(docs[d.arquivo], "_blank")} style={{ width: 150, height: 150, objectFit: "cover", borderRadius: 10, border: "1px solid #E2E8F0", cursor: "zoom-in" }} /> : <div style={{ width: 150, height: 150, borderRadius: 10, background: "#F1F5F4", display: "grid", placeItems: "center", color: "#94A3B8", fontSize: 12 }}>carregando…</div>)
+                : <button onClick={() => verArquivo(`/api/whatsapp-media?filename=${encodeURIComponent(d.arquivo)}&workspaceId=${encodeURIComponent(ws)}`)} style={{ width: 150, height: 150, borderRadius: 10, border: "1px solid #E2E8F0", background: "#F8FAFC", cursor: "pointer", fontSize: 13, fontWeight: 700, color: "#334155" }}>{d.tipo === "pdf" ? "📄 PDF" : "📎 Arquivo"}<br /><span style={{ fontSize: 11, color: "#64748B" }}>abrir</span></button>}
+              <figcaption style={{ fontSize: 11, color: "#64748B", marginTop: 3 }}>{quando(d.em)}{d.legenda ? ` · ${d.legenda}` : ""}</figcaption>
+            </figure>
+          ))}
+        </div>
+      ))}
+
+      {aba === "proposta" && (!p.proposta ? <Vazio icone="📨" titulo="Sem proposta revisional ligada a este cliente" /> : (
+        <Card titulo={`Proposta ${p.proposta.numero} — ${p.proposta.status}`} pad={16}>
+          <Row>{info("Tipo", p.proposta.tipo)}{info("Banco", p.proposta.dados?.banco)}{info("Valor financiado", p.proposta.dados?.valor_financiado ? brl(p.proposta.dados.valor_financiado) : "")}{info("Prazo / pagas", `${p.proposta.dados?.prazo || "?"} / ${p.proposta.dados?.pagas || "?"}`)}</Row>
+          <Row>{info("Parcela atual", p.proposta.dados?.parcela_atual ? brl(p.proposta.dados.parcela_atual) : "")}{info("Parcela corrigida", p.proposta.resultado?.parcela_corrigida ? brl(p.proposta.resultado.parcela_corrigida) : "")}{info("Economia total", p.proposta.resultado?.economia_total ? brl(p.proposta.resultado.economia_total) : "")}{info("Aceita em", quando(p.proposta.respondida_em))}</Row>
+          <Row>{info("Consultor", p.proposta.consultor_nome)}{info("Visualizações", p.proposta.visualizacoes)}{info("Criada em", quando(p.proposta.created_at))}{info("Válida até", quando(p.proposta.expira_em))}</Row>
+        </Card>
+      ))}
+
+      {aba === "prevenda" && (!p.pre_venda ? <Vazio icone="📋" titulo="A Pré-Venda aparece quando a proposta é aceita" /> : (
+        <Card titulo={p.pre_venda.pendentes.length ? `Pré-Venda — ${p.pre_venda.pendentes.length} dado(s) faltando` : "Pré-Venda completa ✅"} pad={16}
+          acao={<Btn onClick={() => baixar(`/api/pericia/${p.pre_venda.revisional_id}/arquivo?workspace=${encodeURIComponent(ws)}`, `pre-venda-${id}.xlsx`, "xlsx")} disabled={!!ocupado}>{ocupado === "xlsx" ? "Gerando…" : "⬇ Baixar Excel"}</Btn>}>
+          {p.pre_venda.pendentes.length ? <div style={{ fontSize: 13, color: "#334155" }}>Falta: {p.pre_venda.pendentes.join(", ")}. <a onClick={() => ir?.("prevenda")} style={{ color: "var(--w-600)", cursor: "pointer", fontWeight: 700 }}>Completar na aba Pré-Venda</a></div> : <div style={{ fontSize: 13, color: "#047857" }}>Todos os dados principais preenchidos.</div>}
+        </Card>
+      ))}
+
+      {aba === "historico" && (
+        <Card titulo="Linha do tempo" pad={16}>
+          {(() => {
+            const ev: { em: string; txt: string; cor: string }[] = [];
+            ev.push({ em: cli.criado_em, txt: "Cliente cadastrado no CRM", cor: "#94A3B8" });
+            for (const r of p.propostas) ev.push({ em: r.created_at, txt: `Proposta ${r.numero} criada (${r.status})`, cor: "#2563eb" });
+            if (p.proposta?.respondida_em) ev.push({ em: p.proposta.respondida_em, txt: `Cliente ${p.proposta.status === "aceita" ? "aceitou" : "respondeu"} a proposta`, cor: "#16a34a" });
+            for (const c of p.contratos) { ev.push({ em: c.created_at, txt: `Contrato gerado: ${c.contrato_nome || ""}`, cor: "#7c3aed" }); for (const s of c.signatarios) if (s.assinatura_em) ev.push({ em: s.assinatura_em, txt: `${s.papel_label || s.papel} assinou (${s.nome})`, cor: "#16a34a" }); }
+            for (const d of p.documentos) ev.push({ em: d.em, txt: "Cliente mandou documento no WhatsApp", cor: "#0891b2" });
+            for (const h of p.revisional?.historico || []) ev.push({ em: h.em, txt: `${h.nota}${h.por ? ` · ${h.por}` : ""}`, cor: h.etapa ? etapa(h.etapa).cor : "#64748b" });
+            if (p.pode_gerir) for (const a of p.revisional?.acessos || []) ev.push({ em: a.em, txt: `👁 ${a.por} ${a.acao}`, cor: "#CBD5E1" });
+            return ev.filter((x) => x.em).sort((a, b) => String(b.em).localeCompare(String(a.em))).map((x, i) => (
+              <div key={i} style={{ display: "flex", gap: 10, fontSize: 13, padding: "4px 0" }}>
+                <span style={{ width: 8, height: 8, borderRadius: 8, background: x.cor, marginTop: 6, flexShrink: 0 }} />
+                <div><div style={{ color: "#0F172A" }}>{x.txt}</div><div style={{ color: "#94A3B8", fontSize: 11.5 }}>{quando(x.em)}</div></div>
+              </div>
+            ));
+          })()}
+        </Card>
+      )}
+    </Modal>
+  );
+}
