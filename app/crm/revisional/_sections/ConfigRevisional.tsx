@@ -11,7 +11,7 @@ const fmt = (v: any) => String(v ?? "").replace(".", ",");
 export default function ConfigRevisionalSection({ dados }: any) {
   const { wsId, cfg, carregar } = dados;
   const [mods, setMods] = useState<(Modalidade & { taxaTxt: string })[]>([]);
-  const [geral, setGeral] = useState({ fator: "", entrada: "", exito: "", parcelas: "", dobro: false, comissao: "", pagamento: "", boasVindas: "", premio: "", avaliacao: "" });
+  const [geral, setGeral] = useState({ fator: "", entrada: "", exito: "", parcelas: "", dobro: false, comissao: "", pagamento: "", pixChave: "", pixNome: "", pixCidade: "", boasVindas: "", premio: "", avaliacao: "" });
   const [aviso, setAviso] = useState("");
   const [salvando, setSalvando] = useState(false);
   // vários modelos nomeados; o vendedor escolhe qual usar no "Gerar contrato"
@@ -25,7 +25,7 @@ export default function ConfigRevisionalSection({ dados }: any) {
 
   useEffect(() => {
     setMods(cfg.modalidades.map((m: Modalidade) => ({ ...m, taxaTxt: fmt(m.taxaMedia) })));
-    setGeral({ fator: fmt(cfg.fator_abusividade), entrada: fmt(cfg.honorarios_entrada), exito: fmt(cfg.honorarios_exito), parcelas: String(cfg.honorarios_parcelas), dobro: !!cfg.repeticao_dobro, comissao: fmt(cfg.comissao_pct || 0), pagamento: cfg.dados_pagamento || "", boasVindas: cfg.msg_boas_vindas || "", premio: cfg.premio_indicacao || "", avaliacao: cfg.link_avaliacao || "" });
+    setGeral({ fator: fmt(cfg.fator_abusividade), entrada: fmt(cfg.honorarios_entrada), exito: fmt(cfg.honorarios_exito), parcelas: String(cfg.honorarios_parcelas), dobro: !!cfg.repeticao_dobro, comissao: fmt(cfg.comissao_pct || 0), pagamento: cfg.dados_pagamento || "", pixChave: cfg.pix_chave || "", pixNome: cfg.pix_nome || "", pixCidade: cfg.pix_cidade || "", boasVindas: cfg.msg_boas_vindas || "", premio: cfg.premio_indicacao || "", avaliacao: cfg.link_avaliacao || "" });
     setModelos(modelosDoWorkspace(cfg));
     setAtivo(0);
   }, [cfg]);
@@ -38,6 +38,9 @@ export default function ConfigRevisionalSection({ dados }: any) {
       ...cfg,
       comissao_pct: Math.max(0, num(geral.comissao)),
       dados_pagamento: String(geral.pagamento || "").trim().slice(0, 400),
+      pix_chave: String(geral.pixChave || "").trim().slice(0, 77),
+      pix_nome: String(geral.pixNome || "").trim().slice(0, 60),
+      pix_cidade: String(geral.pixCidade || "").trim().slice(0, 40),
       msg_boas_vindas: String(geral.boasVindas || "").trim() === BOAS_VINDAS_PADRAO.trim() ? "" : String(geral.boasVindas || "").trim().slice(0, 2000),
       premio_indicacao: String(geral.premio || "").trim().slice(0, 200),
       link_avaliacao: /^https?:\/\//i.test(String(geral.avaliacao || "").trim()) ? String(geral.avaliacao).trim().slice(0, 400) : "",
@@ -87,6 +90,11 @@ export default function ConfigRevisionalSection({ dados }: any) {
           <Field label="Êxito (% do benefício)" flex="1 1 160px"><input style={inputSm} inputMode="decimal" value={geral.exito} onChange={(e) => setGeral({ ...geral, exito: e.target.value })} /></Field>
           <Field label="Comissão do vendedor (% dos honorários)" flex="1 1 200px"><input style={inputSm} inputMode="decimal" value={geral.comissao} onChange={(e) => setGeral({ ...geral, comissao: e.target.value })} placeholder="0" /></Field>
           <Field label="Dados para pagamento dos honorários (vai na cobrança)" flex="2 1 320px"><input style={inputSm} value={geral.pagamento} onChange={(e) => setGeral({ ...geral, pagamento: e.target.value })} placeholder="Ex.: PIX CNPJ 12.345.678/0001-90 — Aprove Consultoria" /></Field>
+        </Row>
+        <Row>
+          <Field label="Chave Pix (gera o copia e cola com o valor da parcela)" flex="2 1 280px"><input style={inputSm} value={geral.pixChave} onChange={(e) => setGeral({ ...geral, pixChave: e.target.value })} placeholder="CNPJ, CPF, e-mail, telefone ou chave aleatória" /></Field>
+          <Field label="Nome do recebedor" flex="1 1 200px"><input style={inputSm} value={geral.pixNome} onChange={(e) => setGeral({ ...geral, pixNome: e.target.value })} placeholder="Como aparece no banco" /></Field>
+          <Field label="Cidade" flex="1 1 140px"><input style={inputSm} value={geral.pixCidade} onChange={(e) => setGeral({ ...geral, pixCidade: e.target.value })} placeholder="Ex.: Goiânia" /></Field>
         </Row>
       </Card>
 

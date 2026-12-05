@@ -1,10 +1,11 @@
 "use client";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { supabase } from "../../../lib/supabase";
 import { Page, PageHeader, Stats, Stat, Table, Vazio, Btn, Modal, Field, Row, Pill, Banner, Card, inputSm, tdStyle, C } from "../../financeiro/_sections/_ui";
 import { ETAPAS, etapa, brl, dataBR } from "../_dados";
 import { certificadoHtml } from "../../../lib/revisional-certificado";
 import { msgAvaliacao, msgBoasVindas, msgIndicacao } from "../../../lib/revisional-posvenda";
+import { msgAssinar, msgFaltaDocs, msgPrazoCliente, msgSemContato } from "../../../lib/revisional-lembretes";
 
 // ═══════════════════════════════════════════════════════════════════════
 // Vendas do revisional — "pasta da venda": tudo de cada cliente que fechou
@@ -31,6 +32,22 @@ function Avatar({ nome, tam = 38 }: { nome: string; tam?: number }) {
   const ini = String(nome || "?").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
   return <span style={{ width: tam, height: tam, borderRadius: tam / 2.6, background: c.bg, color: c.fg, display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: tam * 0.36, flexShrink: 0 }}>{ini}</span>;
 }
+// WhatsApp do vendedor com o texto pronto (ele revisa e envia). Aceita uma janela já aberta (evita bloqueio de pop-up).
+const foneWa = (tel: unknown) => { const d = String(tel || "").replace(/\D/g, ""); return d ? (d.startsWith("55") && d.length >= 12 ? d : "55" + d) : ""; };
+function abrirWhats(tel: unknown, texto: string, janela?: Window | null) {
+  const url = `https://wa.me/${foneWa(tel)}?text=${encodeURIComponent(texto)}`;
+  if (janela && !janela.closed) janela.location.href = url; else window.open(url, "_blank");
+}
+const registrar = (ws: string, id: number, texto: string, contato = true) =>
+  void api(`/api/revisional/vendas/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, acao: "registrar", texto, contato }) }).catch(() => {});
+// 6.5: cliente parado = venda ativa sem contato há 7 dias ou mais.
+const DIAS_PARADO = 7;
+const diasSem = (v: any) => (v.ultimo_contato ? Math.floor((Date.now() - Date.parse(v.ultimo_contato)) / 86400000) : 0);
+const parado = (v: any) => v.situacao.chave !== "cancelada" && !["GANHO", "PERDIDO"].includes(v.etapa) && diasSem(v) >= DIAS_PARADO;
+const faltaAssinar = (v: any) => v.situacao.chave === "aceita" || v.situacao.chave === "assinando";
+const passa = (v: any, k: string) => !k || (k === "falta_assinar" ? faltaAssinar(v) : k === "parados" ? parado(v) : v.situacao.chave === k);
+const quandoPrazo = (em: string) => { const [d, h] = String(em).split("T"); return `${d.slice(8, 10)}/${d.slice(5, 7)}${h ? ` às ${h.slice(0, 5)}` : ""}`; };
+const diasAte = (em: string) => Math.ceil((Date.parse(String(em).length > 10 ? em : `${em}T23:59`) - Date.now()) / 86400000);
 const quando = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
 const AVISO_ETAPA: Record<string, string> = {
@@ -70,7 +87,7 @@ export default function Vendas({ dados, ir, alvo }: any) {
   const vendedores = useMemo(() => [...new Set(vendas.map((v) => v.vendedor))].sort(), [vendas]);
   const lista = useMemo(() => {
     const q = busca.trim().toLowerCase();
-    return vendas.filter((v) => (!filtro || v.situacao.chave === filtro) && (!vendedor || v.vendedor === vendedor)
+    return vendas.filter((v) => passa(v, filtro) && (!vendedor || v.vendedor === vendedor)
       && (!q || `${v.cliente} ${v.cpf} ${v.telefone} ${v.banco}`.toLowerCase().includes(q)));
   }, [vendas, busca, filtro, vendedor]);
   // Os números do topo seguem a busca e o vendedor, mas não o botão de situação (senão zeram).
@@ -95,8 +112,26 @@ export default function Vendas({ dados, ir, alvo }: any) {
     return () => { parar = true; };
   }, [vendas, ws]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const contagem = (k: string) => vendas.filter((v) => (!k || v.situacao.chave === k) && (!vendedor || v.vendedor === vendedor)).length;
-  const FILTROS: [string, string][] = [["", "Todas"], ["assinada", "Assinadas"], ["assinando", "Aguardando assinatura"], ["aceita", "Proposta aceita"], ["cancelada", "Canceladas"]];
+  const contagem = (k: string) => vendas.filter((v) => passa(v, k) && (!vendedor || v.vendedor === vendedor)).length;
+  const FILTROS: [string, string][] = [["", "Todas"], ["assinada", "Assinadas"], ["falta_assinar", "Aceitou, falta assinar"], ["assinando", "Aguardando assinatura"], ["aceita", "Proposta aceita"], ["parados", `Sem contato ${DIAS_PARADO}+ dias`], ["cancelada", "Canceladas"]];
+  const meuNome = time.find((u) => u.email.toLowerCase() === meuEmail)?.nome || "";
+
+  // 6.1: link novo de assinatura → WhatsApp do vendedor com o lembrete pronto.
+  const [lembrando, setLembrando] = useState<number | null>(null);
+  const lembrarAssinar = async (v: any) => {
+    const janela = window.open("about:blank", "_blank");
+    setLembrando(v.id);
+    try {
+      const j = await (await api(`/api/revisional/vendas/${v.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, acao: "link_assinatura" }) })).json();
+      abrirWhats(v.telefone, msgAssinar(v.cliente, j.link, meuNome), janela);
+      void carregar();
+    } catch (e: any) { janela?.close(); alert(e.message); }
+    finally { setLembrando(null); }
+  };
+  const darNoticia = (v: any) => { abrirWhats(v.telefone, msgSemContato(v.cliente, v.situacao.chave, diasSem(v))); registrar(ws, v.id, "deu notícia ao cliente"); setTimeout(() => void carregar(), 1500); };
+  const visiveis = vendas.filter((v) => !vendedor || v.vendedor === vendedor);
+  const nFalta = visiveis.filter(faltaAssinar).length;
+  const proximos = visiveis.filter((v) => v.situacao.chave !== "cancelada").flatMap((v) => (v.prazos || []).map((x: any) => ({ ...x, v }))).filter((x: any) => diasAte(x.em) >= -1 && diasAte(x.em) <= 15).sort((a: any, b: any) => String(a.em).localeCompare(String(b.em)));
 
   return (
     <Page>
@@ -109,6 +144,26 @@ export default function Vendas({ dados, ir, alvo }: any) {
       </Stats>
       <MetaDoMes vendas={vendas} metas={cfg.metas || {}} pct={pct} gestor={gestor} vendedor={vendedor} time={time} meuEmail={meuEmail} />
       {erro && <Banner tipo="warn">{erro}</Banner>}
+      {nFalta > 0 && filtro !== "falta_assinar" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", background: "#FFFBEB", borderRadius: 14, padding: "11px 15px", boxShadow: "inset 0 0 0 1.5px #FDE68A", color: "#92400E", fontSize: 13.5 }}>
+          <span style={{ fontSize: 18 }}>✍️</span>
+          <span style={{ flex: "1 1 260px" }}><b>{nFalta} cliente{nFalta > 1 ? "s" : ""} aceit{nFalta > 1 ? "aram" : "ou"} e ainda não assin{nFalta > 1 ? "aram" : "ou"}.</b> Um lembrete hoje costuma destravar a venda.</span>
+          <Btn variante="ghost" onClick={() => setFiltro("falta_assinar")}>Ver quem falta</Btn>
+        </div>
+      )}
+      {proximos.length > 0 && (
+        <Card titulo="📅 Próximos prazos e audiências" pad={14}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {proximos.slice(0, 8).map((x: any) => { const n = diasAte(x.em); return (
+              <div key={`${x.v.id}-${x.id}`} onClick={() => setAberta(x.v.id)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 10px", borderRadius: 10, background: n <= 1 ? "#FEF2F2" : "#F7FAF9", cursor: "pointer", fontSize: 13 }}>
+                <b style={{ minWidth: 92, color: n <= 1 ? "#B91C1C" : "#334155" }}>{quandoPrazo(x.em)}</b>
+                <span style={{ flex: 1, color: "#0F172A" }}>{x.titulo} — <span style={{ color: "#64748B" }}>{x.v.cliente}</span></span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: n <= 1 ? "#B91C1C" : "#64748B" }}>{n < 0 ? "passou" : n === 0 ? "hoje" : n === 1 ? "amanhã" : `em ${n} dias`}</span>
+              </div>
+            ); })}
+          </div>
+        </Card>
+      )}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <div style={{ position: "relative", flex: "1 1 280px" }}>
           <span style={{ position: "absolute", left: 13, top: "50%", transform: "translateY(-50%)", color: "#94A3B8", fontSize: 14 }}>⌕</span>
@@ -126,7 +181,11 @@ export default function Vendas({ dados, ir, alvo }: any) {
       {carregando && !vendas.length ? <div style={{ color: "#94A3B8", padding: 30, textAlign: "center" }}>Carregando…</div>
         : lista.length === 0 ? <Vazio icone="💼" titulo={vendas.length ? "Nenhuma venda encontrada" : "Nenhuma venda ainda"} sub={vendas.length ? "Mude a busca ou os filtros." : "Quando um cliente aceitar a proposta ou assinar o contrato, a venda aparece aqui sozinha."} />
         : <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 14 }}>
-          {lista.map((v) => <CartaoVenda key={v.id} v={v} foto={fotos[v.id]} pct={pct} onAbrir={() => setAberta(v.id)} onFoto={() => fotos[v.id] && setAmpliada({ url: fotos[v.id], nome: v.cliente })} />)}
+          {lista.map((v) => <CartaoVenda key={v.id} v={v} foto={fotos[v.id]} pct={pct} onAbrir={() => setAberta(v.id)} onFoto={() => fotos[v.id] && setAmpliada({ url: fotos[v.id], nome: v.cliente })}
+            acao={v.situacao.chave === "assinando" && v.assinar && v.telefone ? <Btn variante="ghost" disabled={lembrando === v.id} onClick={() => void lembrarAssinar(v)}>{lembrando === v.id ? "Gerando link…" : "💬 Lembrar de assinar"}</Btn>
+              : v.situacao.chave === "aceita" ? <Btn variante="ghost" onClick={() => ir?.("contratos", { contratoId: v.id })}>📄 Gerar contrato</Btn>
+              : parado(v) && v.telefone ? <Btn variante="ghost" onClick={() => darNoticia(v)}>💬 Dar notícia</Btn> : null}
+            aviso={parado(v) ? `😴 Sem contato há ${diasSem(v)} dias` : (v.prazos || []).some((x: any) => diasAte(x.em) >= 0 && diasAte(x.em) <= 3) ? `📅 Prazo ${quandoPrazo((v.prazos || []).filter((x: any) => diasAte(x.em) >= 0).sort((a: any, b: any) => String(a.em).localeCompare(String(b.em)))[0].em)}` : ""} />)}
         </div>}
       {aberta && <PastaVenda ws={ws} id={aberta} foto={fotos[aberta]} cfg={cfg} time={time} gestor={gestor} onClose={() => setAberta(null)} onMudou={carregar} ir={ir} />}
       {novaVenda && <FormVenda ws={ws} cfg={cfg} time={time} gestor={gestor} onClose={() => setNovaVenda(false)} onSalvo={(id) => { setNovaVenda(false); void carregar(); if (id) setAberta(id); }} />}
@@ -144,7 +203,7 @@ export default function Vendas({ dados, ir, alvo }: any) {
 
 // Cartão de cada venda: a selfie do cliente em destaque, situação e os passos já cumpridos.
 const PASSOS: Record<string, string> = { proposta: "Proposta", contrato: "Contrato", selfie: "Selfie", honorario: "1º honorário" };
-function CartaoVenda({ v, foto, pct, onAbrir, onFoto }: { v: any; foto?: string; pct: number; onAbrir: () => void; onFoto: () => void }) {
+function CartaoVenda({ v, foto, pct, onAbrir, onFoto, acao, aviso }: { v: any; foto?: string; pct: number; onAbrir: () => void; onFoto: () => void; acao?: ReactNode; aviso?: string }) {
   const e = etapa(v.etapa);
   const [hover, setHover] = useState(false);
   return (
@@ -183,6 +242,12 @@ function CartaoVenda({ v, foto, pct, onAbrir, onFoto }: { v: any; foto?: string;
         <Pill texto={`${e.icone} ${e.label}`} cor={e.cor} />
         <span style={{ marginLeft: "auto", fontSize: 12, color: "#94A3B8", fontWeight: 600 }}>{dataBR(v.data)}</span>
       </div>
+      {(acao || aviso) && (
+        <div onClick={(ev) => ev.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: -4, cursor: "default" }}>
+          {aviso && <span style={{ fontSize: 12, fontWeight: 700, color: aviso.startsWith("📅") ? "#B45309" : "#64748B" }}>{aviso}</span>}
+          {acao && <span style={{ marginLeft: "auto" }}>{acao}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -295,7 +360,14 @@ function PastaVenda({ ws, id, foto, cfg, time, gestor, onClose, onMudou, ir }: {
 
   const mudarEtapa = async () => {
     if (!novaEtapa) return;
+    // Sem conversa no sistema: abre o WhatsApp do vendedor com o aviso pronto (ele revisa e envia).
+    const peloCelular = avisar && textoAviso.trim() && !p.conversa?.canal_id && !!p.cliente?.telefone;
+    const janela = peloCelular ? window.open("about:blank", "_blank") : null;
     const ok = await acao({ acao: "etapa", etapa: novaEtapa, nota: `Andamento: ${etapa(novaEtapa).label}` });
+    if (peloCelular) {
+      if (ok) { abrirWhats(p.cliente.telefone, textoAviso.trim(), janela); registrar(ws, id, `avisou o cliente: ${etapa(novaEtapa).label}`); }
+      else janela?.close();
+    }
     if (ok && avisar && textoAviso.trim() && p.conversa?.canal_id) {
       try { await fetch("/api/whatsapp?rota=enviar", { method: "POST", headers: { "Content-Type": "application/json", ...(await auth()) }, body: JSON.stringify({ numero: p.conversa.numero, mensagem: textoAviso.trim(), canalId: p.conversa.canal_id, workspaceId: ws }) }); }
       catch { alert("A etapa foi salva, mas o aviso no WhatsApp não foi enviado."); }
@@ -306,6 +378,14 @@ function PastaVenda({ ws, id, foto, cfg, time, gestor, onClose, onMudou, ir }: {
   if (!p) return <Modal titulo="Pasta da venda" onClose={onClose} maxWidth={980}>{erro ? <Banner tipo="warn">{erro}</Banner> : <div style={{ color: "#94A3B8", padding: 20 }}>Abrindo a pasta…</div>}</Modal>;
 
   const cli = p.cliente, e = etapa(cli.etapa), faltam = p.checklist.filter((c: any) => !c.ok);
+  // 6.3: documentos do cliente que ainda não chegaram (pelo link da área do cliente ou anexados pela equipe).
+  const nomesAnexos = (p.anexos || []).map((a: any) => String(a.nome || ""));
+  const tem = (re: RegExp) => nomesAnexos.some((n: string) => re.test(n));
+  const docsFaltando = [
+    !tem(/cliente-identidade-frente|-RG|-CNH/i) && "Foto do RG ou CNH (frente)",
+    !tem(/cliente-identidade-verso|-RG|-CNH/i) && "Foto do RG ou CNH (verso)",
+    !tem(/cliente-comprovante-residencia|comprovante.{0,4}de.{0,4}endere/i) && "Comprovante de residência (conta de luz, água ou telefone)",
+  ].filter(Boolean) as string[];
   const info = (l: string, v: any) => <div style={{ flex: "1 1 170px", minWidth: 0 }}><div style={{ fontSize: 12, color: "#94A3B8", fontWeight: 700 }}>{l}</div><div style={{ fontSize: 13.5, color: "#0F172A", fontWeight: 600, overflowWrap: "anywhere" }}>{v || "—"}</div></div>;
 
   return (
@@ -350,7 +430,7 @@ function PastaVenda({ ws, id, foto, cfg, time, gestor, onClose, onMudou, ir }: {
           const fone = String(cli.telefone).replace(/\D/g, ""), num = fone.startsWith("55") ? fone : "55" + fone;
           const abrirWa = (texto: string, nota: string) => {
             window.open(`https://wa.me/${num}?text=${encodeURIComponent(texto)}`, "_blank");
-            void api(`/api/revisional/vendas/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, acao: "registrar", texto: nota }) }).catch(() => {});
+            void api(`/api/revisional/vendas/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, acao: "registrar", texto: nota, contato: true }) }).catch(() => {});
           };
           const vend = time.find((u) => u.email.toLowerCase() === String(cli.vendedor || "").toLowerCase())?.nome || cli.vendedor;
           return (
@@ -362,7 +442,13 @@ function PastaVenda({ ws, id, foto, cfg, time, gestor, onClose, onMudou, ir }: {
             </div>
           );
         })()}
-        <Card titulo={faltam.length ? `Falta ${faltam.length} para ficar pronta` : "Pronta para o departamento ✅"} pad={16}>
+        <Card titulo={faltam.length ? `Falta ${faltam.length} para ficar pronta` : "Pronta para o departamento ✅"} pad={16}
+          acao={docsFaltando.length > 0 && cli.telefone ? <Btn variante="ghost" onClick={() => {
+            const pr = p.proposta;
+            const link = pr?.status === "aceita" && pr?.token ? `${window.location.origin}/revisional/p/${pr.token}` : "";
+            abrirWhats(cli.telefone, msgFaltaDocs(cli.nome, docsFaltando, link));
+            registrar(ws, id, `pediu documentos: ${docsFaltando.join(", ")}`);
+          }}>💬 Pedir o que falta</Btn> : undefined}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>{p.checklist.map((c: any) => <span key={c.chave} style={{ padding: "6px 10px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: c.ok ? "#ECFDF5" : "#FEF2F2", color: c.ok ? "#047857" : "#B91C1C" }}>{c.ok ? "✓" : "✗"} {c.label}</span>)}</div>
         </Card>
         <Card titulo="Cliente" pad={16}>
@@ -378,10 +464,13 @@ function PastaVenda({ ws, id, foto, cfg, time, gestor, onClose, onMudou, ir }: {
               <Field label="Mover para" flex="1 1 220px"><select style={inputSm} value={novaEtapa} onChange={(ev) => { setNovaEtapa(ev.target.value); setTextoAviso((AVISO_ETAPA[ev.target.value] || "").replace("{nome}", String(cli.nome || "").split(" ")[0])); }}><option value="">Escolha a etapa…</option>{ETAPAS.filter((x) => x.key !== cli.etapa).map((x) => <option key={x.key} value={x.key}>{x.icone} {x.label}</option>)}</select></Field>
             </Row>
             {novaEtapa && <>
-              {p.conversa?.canal_id ? <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: "#334155" }}><input type="checkbox" checked={avisar} onChange={(ev) => setAvisar(ev.target.checked)} /> Avisar o cliente no WhatsApp</label> : <div style={{ fontSize: 12.5, color: "#94A3B8" }}>Sem conversa no WhatsApp para avisar o cliente.</div>}
-              {avisar && p.conversa?.canal_id && <textarea style={{ ...inputSm, minHeight: 70, fontFamily: "inherit" }} value={textoAviso} onChange={(ev) => setTextoAviso(ev.target.value)} />}
+              {p.conversa?.canal_id ? <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: "#334155" }}><input type="checkbox" checked={avisar} onChange={(ev) => setAvisar(ev.target.checked)} /> Avisar o cliente no WhatsApp</label>
+                : cli.telefone ? <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: "#334155" }}><input type="checkbox" checked={avisar} onChange={(ev) => setAvisar(ev.target.checked)} /> Abrir meu WhatsApp com o aviso para o cliente (você revisa e envia)</label>
+                : <div style={{ fontSize: 12.5, color: "#94A3B8" }}>Cliente sem telefone para avisar.</div>}
+              {avisar && (p.conversa?.canal_id || cli.telefone) && <textarea style={{ ...inputSm, minHeight: 70, fontFamily: "inherit" }} value={textoAviso} onChange={(ev) => setTextoAviso(ev.target.value)} />}
               <div><Btn onClick={mudarEtapa} disabled={!!ocupado}>{ocupado === "etapa" ? "Salvando…" : "Salvar andamento"}</Btn></div>
             </>}
+            <PrazosCaso prazos={p.revisional?.prazos || []} ocupado={!!ocupado} acao={acao} cliente={cli} ws={ws} id={id} />
             <div style={{ borderTop: "1px solid #F1F5F4", paddingTop: 10 }}><Btn variante="danger" disabled={!!ocupado} onClick={() => { const m = prompt("Motivo do cancelamento da venda:"); if (m && m.trim().length >= 3) void acao({ acao: "cancelar", motivo: m.trim() }); }}>Cancelar venda</Btn></div>
           </>}
         </Card>
@@ -593,5 +682,46 @@ function MetaDoMes({ vendas, metas, pct, gestor, vendedor, time, meuEmail }: { v
         )}
       </div>
     </Card>
+  );
+}
+// 6.6: prazos e audiências do caso. O servidor avisa o vendedor e o gestor 3 dias e 1 dia antes.
+const TIPOS_PRAZO = ["Audiência", "Prazo processual", "Perícia", "Reunião com o cliente", "Outro"];
+function PrazosCaso({ prazos, ocupado, acao, cliente, ws, id }: { prazos: any[]; ocupado: boolean; acao: (c: any) => Promise<boolean>; cliente: any; ws: string; id: number }) {
+  const [novo, setNovo] = useState<{ tipo: string; texto: string; dia: string; hora: string } | null>(null);
+  const lista = [...prazos].sort((a, b) => Number(!!a.feito_em) - Number(!!b.feito_em) || String(a.em).localeCompare(String(b.em)));
+  const salvar = async () => {
+    if (!novo?.dia) { alert("Escolha a data."); return; }
+    const titulo = [novo.tipo === "Outro" ? "" : novo.tipo, novo.texto.trim()].filter(Boolean).join(" — ");
+    if (await acao({ acao: "prazo", op: "adicionar", titulo: titulo || "Prazo", em: novo.hora ? `${novo.dia}T${novo.hora}` : novo.dia })) setNovo(null);
+  };
+  return (
+    <div style={{ borderTop: "1px solid #F1F5F4", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <b style={{ fontSize: 13.5, color: "#0F172A" }}>📅 Prazos e audiências</b>
+        <span style={{ fontSize: 12, color: "#94A3B8" }}>avisamos 3 dias e 1 dia antes</span>
+        {!novo && <span style={{ marginLeft: "auto" }}><Btn variante="ghost" onClick={() => setNovo({ tipo: TIPOS_PRAZO[0], texto: "", dia: "", hora: "" })}>＋ Marcar prazo</Btn></span>}
+      </div>
+      {novo && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", background: "#F7FAF9", borderRadius: 12, padding: 10 }}>
+          <Field label="O que é" flex="0 1 170px"><select style={inputSm} value={novo.tipo} onChange={(ev) => setNovo({ ...novo, tipo: ev.target.value })}>{TIPOS_PRAZO.map((x) => <option key={x}>{x}</option>)}</select></Field>
+          <Field label="Detalhe (opcional)" flex="1 1 200px"><input style={inputSm} value={novo.texto} onChange={(ev) => setNovo({ ...novo, texto: ev.target.value })} placeholder="Ex.: conciliação, 2ª Vara Cível" /></Field>
+          <Field label="Data" flex="0 1 150px"><input type="date" style={inputSm} value={novo.dia} onChange={(ev) => setNovo({ ...novo, dia: ev.target.value })} /></Field>
+          <Field label="Hora" flex="0 1 110px"><input type="time" style={inputSm} value={novo.hora} onChange={(ev) => setNovo({ ...novo, hora: ev.target.value })} /></Field>
+          <Btn onClick={() => void salvar()} disabled={ocupado}>Salvar</Btn>
+          <Btn variante="ghost" onClick={() => setNovo(null)}>Cancelar</Btn>
+        </div>
+      )}
+      {lista.length === 0 && !novo && <div style={{ fontSize: 12.5, color: "#94A3B8" }}>Nenhum prazo marcado.</div>}
+      {lista.map((x) => { const n = diasAte(x.em); return (
+        <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "7px 10px", borderRadius: 10, background: x.feito_em ? "#F8FAFC" : n <= 1 && n >= 0 ? "#FEF2F2" : "#F7FAF9", opacity: x.feito_em ? 0.6 : 1, fontSize: 13 }}>
+          <b style={{ minWidth: 92, color: "#334155" }}>{quandoPrazo(x.em)}</b>
+          <span style={{ flex: "1 1 180px", color: "#0F172A", textDecoration: x.feito_em ? "line-through" : "none" }}>{x.titulo}</span>
+          {!x.feito_em && <span style={{ fontSize: 12, fontWeight: 700, color: n <= 1 ? "#B91C1C" : "#64748B" }}>{n < 0 ? "já passou" : n === 0 ? "hoje" : n === 1 ? "amanhã" : `em ${n} dias`}</span>}
+          {!x.feito_em && cliente.telefone && <Btn variante="ghost" onClick={() => { abrirWhats(cliente.telefone, msgPrazoCliente(cliente.nome, x.titulo, quandoPrazo(x.em))); registrar(ws, id, `avisou o cliente do prazo: ${x.titulo}`); }}>💬 Avisar cliente</Btn>}
+          <Btn variante="ghost" disabled={ocupado} onClick={() => void acao({ acao: "prazo", op: "feito", id: x.id })}>{x.feito_em ? "Reabrir" : "✓ Cumprido"}</Btn>
+          <Btn variante="ghost" disabled={ocupado} onClick={() => { if (confirm(`Remover "${x.titulo}"?`)) void acao({ acao: "prazo", op: "remover", id: x.id }); }}>🗑</Btn>
+        </div>
+      ); })}
+    </div>
   );
 }

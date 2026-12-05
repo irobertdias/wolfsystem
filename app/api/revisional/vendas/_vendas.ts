@@ -130,6 +130,15 @@ export async function listarVendas(acesso: AcessoWolf) {
       if (cliente) selfiePorSessao.set(sid, cliente.id);
     }
   }
+  // 6.1: quem do contrato ainda precisa assinar (o cliente), para o botão "Lembrar de assinar".
+  const pendentes = sessoes.filter((s) => ["pendente", "aguardando", "em_assinatura"].includes(s.status)).map((s) => s.id);
+  const assinarPorSessao = new Map<string, string>();
+  for (let i = 0; i < pendentes.length; i += 200) {
+    const { data } = await supabaseServer.from("assinatura_wolf_signatarios").select("id,sessao_id,papel,ordem,status").eq("workspace_id", ws).in("sessao_id", pendentes.slice(i, i + 200));
+    for (const g of ((data as any[]) || []).filter((x) => x.status !== "concluida" && !/empresa/i.test(String(x.papel || ""))).sort((x, y) => (x.ordem || 0) - (y.ordem || 0))) {
+      if (!assinarPorSessao.has(g.sessao_id)) assinarPorSessao.set(g.sessao_id, g.id);
+    }
+  }
   return clientes.filter((c) => doVendedor(acesso, lista, c.vendedor, revPorCliente.get(c.id)?.consultor_email)).map((c) => {
     const rev = revPorCliente.get(c.id), ses = sesPorCliente.get(c.id) || [];
     const d = c.dados_customizados?.revisional || {};
@@ -148,8 +157,17 @@ export async function listarVendas(acesso: AcessoWolf) {
       tem_selfie: !!assinada?.selfie_capturada,
       selfie: assinada && selfiePorSessao.get(assinada.id) ? { sessao: assinada.id, signatario: selfiePorSessao.get(assinada.id) } : null,
       checklist: checklist(c, rev, ses, 0, null).filter((x) => ["proposta", "contrato", "selfie", "honorario"].includes(x.chave)),
+      assinar: (() => { const s = ses.find((x) => assinarPorSessao.has(x.id)); return s ? { sessao: s.id, signatario: assinarPorSessao.get(s.id) } : null; })(),
+      ultimo_contato: ultimoContato(d, rev, ses, c.created_at),
+      prazos: (Array.isArray(d.prazos) ? d.prazos : []).filter((x: any) => x && !x.feito_em && x.em).map((x: any) => ({ id: x.id, titulo: x.titulo, em: x.em })),
     };
   }).sort((a, b) => String(b.data).localeCompare(String(a.data)));
+}
+
+/** 6.5: última vez que a equipe falou com o cliente ou que algo aconteceu na venda (sem contar abrir a pasta). */
+function ultimoContato(d: any, rev: any, ses: any[], criado: string) {
+  const datas = [d.ultimo_contato, rev?.respondida_em, criado, ...ses.map((s) => s.concluida_em || s.created_at), ...(Array.isArray(d.historico) ? d.historico.map((h: any) => h?.em) : [])];
+  return datas.filter(Boolean).map(String).sort().pop() || null;
 }
 
 export async function pastaVenda(acesso: AcessoWolf, id: number) {
@@ -219,12 +237,12 @@ export async function pastaVenda(acesso: AcessoWolf, id: number) {
   };
 }
 
-export async function registrarAcao(acesso: AcessoWolf, id: number, acao: string, extra: Record<string, unknown> = {}) {
+export async function registrarAcao(acesso: AcessoWolf, id: number, acao: string, extra: Record<string, unknown> = {}, contato = false) {
   const { data: c } = await supabaseServer.from("proposta").select("vendedor,dados_customizados").eq("workspace_id", acesso.workspaceId).eq("id", id).maybeSingle();
   if (!c) throw erro("Venda não encontrada.", 404);
   const d = (c as any).dados_customizados?.revisional || {};
   const acessos = [...(Array.isArray(d.acessos) ? d.acessos : []), { em: new Date().toISOString(), por: acesso.email, acao }].slice(-200);
-  await supabaseServer.from("proposta").update({ dados_customizados: { ...(c as any).dados_customizados, revisional: { ...d, ...extra, acessos } } }).eq("workspace_id", acesso.workspaceId).eq("id", id);
+  await supabaseServer.from("proposta").update({ dados_customizados: { ...(c as any).dados_customizados, revisional: { ...d, ...extra, acessos, ...(contato ? { ultimo_contato: new Date().toISOString() } : {}) } } }).eq("workspace_id", acesso.workspaceId).eq("id", id);
 }
 
 /** Confere se a sessão/signatário pertencem a uma venda que este usuário pode ver. */

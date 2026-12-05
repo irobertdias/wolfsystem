@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import {
   brl, calcularImovel, calcularVeiculo, formatarDocumento, normalizarImovel, normalizarVeiculo, normalizarEmprestimo,
@@ -113,6 +113,28 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
     const d = lerPre(new URLSearchParams(window.location.search).get("pre"));
     if (d) setPre(d);
   }, []);
+  // 6.2: arquivo que veio do "Compartilhar → Wolf" do celular (guardado pelo service worker).
+  const [compartilhado, setCompartilhado] = useState<File | null>(null);
+  const [avisoCompartilhar, setAvisoCompartilhar] = useState("");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("compartilhado");
+    // Deixa o service worker registrado para o "Compartilhar → Wolf" funcionar da próxima vez.
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    if (!q) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    if (q !== "1") { setAvisoCompartilhar(q === "semapp" ? "Para compartilhar contratos direto do WhatsApp, abra o Wolf uma vez pelo app instalado e tente de novo." : "Não recebemos o arquivo compartilhado. Anexe o contrato pelo botão abaixo."); return; }
+    void (async () => {
+      try {
+        const cache = await caches.open("wolf-compartilhado");
+        const r = await cache.match("/compartilhado/arquivo");
+        if (!r) { setAvisoCompartilhar("O arquivo compartilhado não chegou. Anexe o contrato pelo botão abaixo."); return; }
+        const b = await r.blob();
+        await cache.delete("/compartilhado/arquivo");
+        setCompartilhado(new File([b], decodeURIComponent(r.headers.get("X-Nome") || "contrato"), { type: b.type }));
+        setAba("nova"); setEditando(null);
+      } catch { setAvisoCompartilhar("Não consegui abrir o arquivo compartilhado. Anexe o contrato pelo botão abaixo."); }
+    })();
+  }, []);
 
   const carregar = useCallback(async () => {
     try {
@@ -223,8 +245,15 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
             <button onClick={() => { setPre(null); window.history.replaceState(null, "", window.location.pathname); }} className="ml-auto font-bold underline">Começar em branco</button>
           </div>
         )}
+        {aba === "nova" && avisoCompartilhar && (
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-[#FFFBEB] px-4 py-3 text-[13.5px] text-[#92400E] shadow-[inset_0_0_0_1.5px_#FDE68A]">
+            <span>{avisoCompartilhar}</span>
+            <button onClick={() => setAvisoCompartilhar("")} className="ml-auto font-bold underline">Fechar</button>
+          </div>
+        )}
         {aba === "nova" && config && (
-          <NovaSimulacao key={editando?.id || (pre ? "pre" : "nova")} config={config} usuarioNome={usuarioNome} editar={editando} pre={editando ? null : pre}
+          <NovaSimulacao key={editando?.id || (compartilhado ? `arq-${compartilhado.name}-${compartilhado.size}` : pre ? "pre" : "nova")} config={config} usuarioNome={usuarioNome} editar={editando} pre={editando ? null : pre}
+            arquivoInicial={editando ? null : compartilhado}
             onSairEdicao={() => { setEditando(null); setAba("lista"); }}
             onCriada={() => void carregar()} />
         )}
@@ -365,7 +394,7 @@ function preParaForm(p: DadosExtraidos | null | undefined, tipo: TipoRevisional)
   return f;
 }
 
-function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pre }: { config: Config; usuarioNome: string; onCriada: () => void; editar?: PropostaLista | null; onSairEdicao?: () => void; pre?: DadosExtraidos | null }) {
+function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pre, arquivoInicial }: { config: Config; usuarioNome: string; onCriada: () => void; editar?: PropostaLista | null; onSairEdicao?: () => void; pre?: DadosExtraidos | null; arquivoInicial?: File | null }) {
   const [tipo, setTipo] = useState<TipoRevisional>(editar ? (editar.tipo as TipoRevisional) : (pre?.tipo || "imovel"));
   const [cliente, setCliente] = useState(editar
     ? { nome: editar.cliente_nome || "", documento: formatarDocumento(editar.cliente_documento || ""), telefone: editar.cliente_telefone || "" }
@@ -412,6 +441,10 @@ function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pr
       setLido({ ok: nomes.filter(([, v]) => v).map(([n]) => n) });
     } catch (e: any) { setLido({ ok: [], erro: e.message }); } finally { setLendo(false); }
   }
+
+  // 6.2: veio do "Compartilhar → Wolf": lê o contrato assim que a tela abre.
+  const leuInicial = useRef(false);
+  useEffect(() => { if (arquivoInicial && !leuInicial.current) { leuInicial.current = true; void lerContrato(arquivoInicial); } }, [arquivoInicial]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Taxa média do Banco Central do mês do contrato (ou a última divulgada).
   const mesContrato = tipo === "imovel" ? String(imovel.data_contrato || "") : String(veiculo.data_contrato || "");

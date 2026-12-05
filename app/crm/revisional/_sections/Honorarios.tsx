@@ -2,6 +2,30 @@
 import { useMemo, useState } from "react";
 import { Page, PageHeader, Stats, Stat, Table, Vazio, Btn, Pill, Card, inputSm, tdStyle, C } from "../../financeiro/_sections/_ui";
 import { rev, calcular, honorariosPrevistos, salvarContrato, etapa, brl, dataBR, hoje, baixarCSV, type Contrato } from "../_dados";
+import { pixCopiaECola } from "../../../lib/revisional-lembretes";
+
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
+const extenso = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+// 6.7: recibo da parcela paga (abre para salvar em PDF ou imprimir).
+function abrirRecibo(p: any, cfg: any) {
+  const c = p.contrato, recebedor = String(cfg.pix_nome || "").trim() || "o escritório";
+  const doc = String(c.cpf || "").trim();
+  const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Recibo - ${esc(c.nome)} - parcela ${esc(p.n)}</title>
+<style>body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;background:#f3f6f5;margin:0;padding:28px}main{max-width:640px;margin:0 auto;background:#fff;border-radius:16px;padding:34px 38px;box-shadow:0 10px 30px -18px rgba(15,23,42,.4)}
+h1{font-size:22px;margin:0 0 4px;letter-spacing:.04em}.n{color:#64748b;font-size:13px}.valor{font-size:28px;font-weight:800;margin:22px 0 6px}p{line-height:1.7;font-size:15px}.ass{margin-top:56px;border-top:1px solid #94a3b8;padding-top:8px;text-align:center;font-size:13px;color:#334155}
+@media print{body{background:#fff;padding:0}main{box-shadow:none}button{display:none}}</style></head><body><main>
+<h1>RECIBO</h1><div class="n">Honorários · parcela ${esc(p.n)}</div>
+<div class="valor">${esc(extenso(Number(p.valor || 0)))}</div>
+<p>Recebemos de <b>${esc(c.nome)}</b>${doc ? `, CPF/CNPJ ${esc(doc)},` : ""} a importância de <b>${esc(extenso(Number(p.valor || 0)))}</b>, referente à parcela <b>${esc(p.n)}</b> dos honorários do serviço de revisão contratual${c.operadora ? ` (contrato com ${esc(c.operadora)})` : ""}, com vencimento em ${esc(dataBR(p.vencimento))}, paga em <b>${esc(dataBR(p.pago_em))}</b>.</p>
+<p>Para clareza, firmamos o presente recibo.</p>
+<p style="margin-top:26px">${esc(new Date(String(p.pago_em).slice(0, 10) + "T12:00:00").toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric" }))}</p>
+<div class="ass">${esc(recebedor)}</div>
+<p style="text-align:center;margin-top:24px"><button onclick="print()" style="padding:10px 18px;border-radius:10px;border:0;background:#059669;color:#fff;font-weight:700;cursor:pointer">Salvar em PDF / imprimir</button></p>
+</main></body></html>`;
+  const w = window.open("", "_blank");
+  if (!w) { alert("Libere as janelas (pop-up) para abrir o recibo."); return; }
+  w.document.write(html); w.document.close();
+}
 
 type Filtro = "aberto" | "atrasado" | "pago" | "todos";
 
@@ -46,7 +70,9 @@ export default function Honorarios({ dados, ir }: any) {
     const nome = primeiro ? primeiro.charAt(0).toUpperCase() + primeiro.slice(1).toLowerCase() : "";
     const quando = atrasada(p) ? `que venceu em ${dataBR(p.vencimento)}` : p.vencimento === hoje() ? "que vence hoje" : `com vencimento em ${dataBR(p.vencimento)}`;
     const pag = String(cfg.dados_pagamento || "").trim();
-    const texto = `Oi${nome ? " " + nome : ""}! Tudo bem? 😊\nPassando para lembrar da parcela ${p.n} dos honorários, no valor de ${brl(p.valor)}, ${quando}.${pag ? `\n\nPara pagamento: ${pag}` : ""}\n\nSe já pagou, me manda o comprovante por aqui que eu dou baixa. Obrigado!`;
+    // 6.7: Pix "copia e cola" já com o valor da parcela (quando a chave Pix está em Taxas e honorários).
+    const pix = cfg.pix_chave ? pixCopiaECola({ chave: cfg.pix_chave, nome: cfg.pix_nome || "", cidade: cfg.pix_cidade || "", valor: Number(p.valor || 0), txid: `HON${c.id}P${p.n}` }) : "";
+    const texto = `Oi${nome ? " " + nome : ""}! Tudo bem? 😊\nPassando para lembrar da parcela ${p.n} dos honorários, no valor de ${brl(p.valor)}, ${quando}.${pag ? `\n\nPara pagamento: ${pag}` : ""}${pix ? `\n\nPix copia e cola (já com o valor):\n${pix}` : ""}\n\nSe já pagou, me manda o comprovante por aqui que eu dou baixa. Obrigado!`;
     window.open(`https://wa.me/${tel}?text=${encodeURIComponent(texto)}`, "_blank");
     const novas = (d.honorarios_parcelas || []).map((x: any, i: number) => (i === p.idx ? { ...x, cobrado_em: [...(Array.isArray(x.cobrado_em) ? x.cobrado_em : []), new Date().toISOString()].slice(-10) } : x));
     await salvarContrato(wsId, {}, { ...d, honorarios_parcelas: novas } as any, c.id, c.dados_customizados);
@@ -60,6 +86,7 @@ export default function Honorarios({ dados, ir }: any) {
     await salvarContrato(wsId, {}, { ...d, honorarios_parcelas: novas }, c.id, c.dados_customizados);
     await carregar();
     setOcupado(null);
+    if (!p.pago_em && confirm("Baixa feita. Abrir o recibo desta parcela para salvar em PDF?")) abrirRecibo({ ...p, pago_em: hoje() }, cfg);
   };
 
   const exportar = () => baixarCSV(`honorarios-${hoje()}.csv`, [
@@ -108,6 +135,7 @@ export default function Honorarios({ dados, ir }: any) {
                     {ult && <span title={`Cobrado ${p.cobrado_em.length}x`} style={{ fontSize: 11, color: "#94A3B8", whiteSpace: "nowrap" }}>cobrado {dataBR(String(ult).slice(0, 10))}</span>}
                     <Btn variante="ghost" onClick={() => void cobrar(p)}>💬 Cobrar</Btn>
                   </>; })()}
+                  {p.pago_em && <Btn variante="ghost" onClick={() => abrirRecibo(p, cfg)}>🧾 Recibo</Btn>}
                   <Btn variante="ghost" disabled={ocupado === `${p.contrato.id}-${p.idx}`} onClick={() => alternar(p)}>{p.pago_em ? "Desfazer" : "Dar baixa"}</Btn>
                 </div>
               </td>

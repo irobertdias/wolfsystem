@@ -27,3 +27,22 @@ self.addEventListener("notificationclick", (event) => {
     await self.clients.openWindow(url);
   })());
 });
+
+// 6.2: "Compartilhar → Wolf" no celular (foto/PDF do contrato que o cliente mandou no WhatsApp).
+// Guarda o arquivo no cache do aparelho e abre a nova simulação, que lê o contrato sozinha.
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== "POST" || url.origin !== self.location.origin || url.pathname !== "/compartilhar") return;
+  event.respondWith((async () => {
+    try {
+      const form = await event.request.formData();
+      const arq = form.getAll("arquivo").find((f) => f && typeof f === "object" && f.size > 0);
+      if (!arq) return Response.redirect("/crm/propostas-revisional?compartilhado=vazio", 303);
+      const cache = await caches.open("wolf-compartilhado");
+      await cache.put("/compartilhado/arquivo", new Response(arq, { headers: { "Content-Type": arq.type || "application/octet-stream", "X-Nome": encodeURIComponent(arq.name || "contrato") } }));
+      return Response.redirect("/crm/propostas-revisional?compartilhado=1", 303);
+    } catch {
+      return Response.redirect("/crm/propostas-revisional?compartilhado=erro", 303);
+    }
+  })());
+});
