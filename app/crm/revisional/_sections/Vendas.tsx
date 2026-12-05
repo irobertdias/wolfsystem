@@ -41,7 +41,7 @@ const AVISO_ETAPA: Record<string, string> = {
   GANHO: "Oi, {nome}! 🎉 Seu processo foi concluído com êxito! Obrigado pela confiança.",
 };
 
-export default function Vendas({ dados, ir }: any) {
+export default function Vendas({ dados, ir, alvo }: any) {
   const ws: string = dados?.wsId || "";
   const cfg = dados?.cfg || {};
   const [vendas, setVendas] = useState<any[]>([]);
@@ -63,6 +63,8 @@ export default function Vendas({ dados, ir }: any) {
     finally { setCarregando(false); }
   }, [ws]);
   useEffect(() => { void carregar(); }, [carregar]);
+  // Vindo da busca geral: abre a pasta da venda direto.
+  useEffect(() => { if (alvo?.contratoId) setAberta(Number(alvo.contratoId)); }, [alvo?.t]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const vendedores = useMemo(() => [...new Set(vendas.map((v) => v.vendedor))].sort(), [vendas]);
   const lista = useMemo(() => {
@@ -252,6 +254,34 @@ function PastaVenda({ ws, id, foto, cfg, time, gestor, onClose, onMudou, ir }: {
     void api(`/api/revisional/vendas/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, acao: "registrar", texto: "abriu o certificado de assinatura" }) }).catch(() => {});
   };
 
+  // Texto do caso pronto para mandar ao banco, advogado ou parceiro.
+  const copiarResumo = async () => {
+    const c = p.cliente, r = p.revisional || {}, pr = p.proposta || {}, dd = pr.dados || {}, res = pr.resultado || {};
+    const v = (n: any) => (Number(n) ? brl(Number(n)) : "");
+    const assin = p.contratos.find((x: any) => x.status === "concluida");
+    const linhas = [
+      `RESUMO DO CASO — ${c.nome}`,
+      `CPF: ${c.cpf || "—"}${c.rg ? ` · RG: ${c.rg}` : ""}`,
+      `Telefone: ${c.telefone || "—"}${c.email ? ` · E-mail: ${c.email}` : ""}`,
+      [c.endereco, c.cidade, c.estado].filter(Boolean).length ? `Endereço: ${[c.endereco, c.cidade, c.estado].filter(Boolean).join(", ")}${c.cep ? ` · CEP ${c.cep}` : ""}` : "",
+      "",
+      `Contrato: ${c.banco || dd.banco || "—"}${dd.modelo ? ` · ${dd.modelo}${dd.ano ? " " + dd.ano : ""}` : ""}${r.numero_contrato ? ` · nº ${r.numero_contrato}` : ""}`,
+      [v(dd.valor_financiado || r.valor_financiado) && `Valor financiado: ${v(dd.valor_financiado || r.valor_financiado)}`, (dd.prazo || r.prazo) && `Prazo: ${dd.prazo || r.prazo}x`, v(dd.parcela_atual || r.parcela) && `Parcela: ${v(dd.parcela_atual || r.parcela)}`, (dd.pagas ?? r.parcelas_pagas) != null && `Pagas: ${dd.pagas ?? r.parcelas_pagas}`].filter(Boolean).join(" · "),
+      res.taxa_contratada ? `Taxa contratada: ${String(res.taxa_contratada).replace(".", ",")}% a.m. · Média do Bacen: ${String(res.taxa_media_mensal || "—").replace(".", ",")}% a.m.${res.vezes_media ? ` (${String(res.vezes_media).replace(".", ",")}× a média)` : ""}` : "",
+      res.economia_total ? `Economia estimada: ${v(res.economia_total)}${res.parcela_corrigida ? ` · parcela corrigida: ${v(res.parcela_corrigida)}` : ""}` : "",
+      "",
+      `Situação: ${p.situacao.label} · Andamento: ${etapa(c.etapa).label}`,
+      pr.numero ? `Proposta nº ${pr.numero}${pr.respondida_em ? ` aceita em ${quando(pr.respondida_em)}` : ""}` : "",
+      assin ? `Contrato assinado em ${quando(assin.concluida_em)}${assin.selfie_capturada ? " (com selfie)" : ""}` : "",
+      `Vendedor: ${c.vendedor}`,
+      r.observacoes ? `Obs.: ${r.observacoes}` : "",
+    ].filter((l, i, a) => l !== "" || (i > 0 && a[i - 1] !== ""));
+    const texto = linhas.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    try { await navigator.clipboard.writeText(texto); alert("Resumo copiado! É só colar onde quiser."); }
+    catch { window.prompt("Copie o resumo:", texto); }
+    void api(`/api/revisional/vendas/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, acao: "registrar", texto: "copiou o resumo do caso" }) }).catch(() => {});
+  };
+
   const acao = async (corpo: any) => {
     setOcupado(corpo.acao);
     try { await api(`/api/revisional/vendas/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, ...corpo }) }); await abrir(); onMudou(); return true; }
@@ -278,6 +308,7 @@ function PastaVenda({ ws, id, foto, cfg, time, gestor, onClose, onMudou, ir }: {
     <Modal titulo={`Pasta da venda — ${cli.nome}`} onClose={onClose} maxWidth={1020}
       footer={<>
         {p.conversa && <Btn variante="ghost" onClick={() => window.open(`/chatbot?numero=${encodeURIComponent(p.conversa.numero)}`, "_blank")}>💬 Abrir conversa</Btn>}
+        <Btn variante="ghost" onClick={() => void copiarResumo()}>📋 Copiar resumo</Btn>
         <Btn variante="ghost" onClick={() => setEditando(true)}>✏️ Editar venda</Btn>
         <Btn variante="ghost" onClick={() => ir?.("contratos", { contratoId: cli.id })}>Ficha do contrato</Btn>
         <Btn onClick={() => baixar(`/api/revisional/vendas/${id}/zip?workspace=${encodeURIComponent(ws)}`, `venda-${id}.zip`, "zip")} disabled={!!ocupado}>{ocupado === "zip" ? "Montando a pasta…" : "⬇ Baixar pasta completa (ZIP)"}</Btn>

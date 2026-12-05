@@ -12,6 +12,8 @@ import ConfigRevisional from "./_sections/ConfigRevisional";
 import Clientes from "./_sections/Clientes";
 import PreVenda from "./_sections/PreVenda";
 import Vendas from "./_sections/Vendas";
+import Equipe from "./_sections/Equipe";
+import BuscaGeral from "./_sections/BuscaGeral";
 import { temPericia } from "../../lib/pericia/model";
 
 import Icone from "../../components/a2/Icone";
@@ -20,7 +22,7 @@ import Icone from "../../components/a2/Icone";
 // grupos à esquerda e a tela ativa à direita (no celular vira um botão).
 // ═══════════════════════════════════════════════════════════════════════
 
-type Item = { key: string; label: string; icone: string; soGestor?: boolean; soPreVenda?: boolean };
+type Item = { key: string; label: string; icone: string; soGestor?: boolean; soPreVenda?: boolean; soChefe?: boolean };
 type Grupo = { nome: string; itens: Item[] };
 
 const GRUPOS: Grupo[] = [
@@ -29,6 +31,7 @@ const GRUPOS: Grupo[] = [
     { key: "andamento", label: "Funil",             icone: "funil" },
     { key: "clientes",  label: "Clientes",          icone: "usuarios" },
     { key: "vendas",    label: "Vendas",            icone: "dinheiro" },
+    { key: "equipe",    label: "Equipe",            icone: "usuarios", soChefe: true },
     { key: "prevenda",  label: "Pré-Venda",         icone: "documento", soPreVenda: true },
   ]},
   { nome: "Contratos", itens: [
@@ -55,6 +58,7 @@ const SECTIONS: Record<string, React.ComponentType<any>> = {
   clientes: Clientes,
   prevenda: PreVenda,
   vendas: Vendas,
+  equipe: Equipe,
 };
 
 const LABELS: Record<string, string> = Object.fromEntries(GRUPOS.flatMap((g) => g.itens.map((i) => [i.key, i.label])));
@@ -69,6 +73,8 @@ export default function RevisionalLayolt() {
   const gestor = isSuperAdmin || isDono || perfil === "Administrador";
   // Configurações (taxas, honorários, modelos de documentos): gestor ou permissão do grupo
   const podeConfig = gestor || !!(permissoes as any).revisional_config;
+  // Equipe (vendas do dia, carteira, transferir): dono, administrador ou supervisor.
+  const chefe = gestor || perfil === "Supervisor";
   const temAcesso = gestor || !!(permissoes as any).revisional_acessar || !!(permissoes as any).crm_acessar || !!permissoes.vendas_proprio || !!permissoes.vendas_equipe || !!permissoes.dashboard;
 
   const [aba, setAba] = useState("painel");
@@ -92,7 +98,7 @@ export default function RevisionalLayolt() {
   };
 
   const gruposVisiveis = GRUPOS
-    .map((g) => ({ ...g, itens: g.itens.filter((i) => (!i.soGestor || podeConfig) && (!i.soPreVenda || temPericia(dados.wsId || ""))) }))
+    .map((g) => ({ ...g, itens: g.itens.filter((i) => (!i.soGestor || podeConfig) && (!i.soChefe || chefe) && (!i.soPreVenda || temPericia(dados.wsId || ""))) }))
     .filter((g) => g.itens.length > 0);
 
   if (loading) return <div style={{ padding: 48, textAlign: "center", color: "#94A3B8" }}>Carregando…</div>;
@@ -109,7 +115,7 @@ export default function RevisionalLayolt() {
     );
   }
 
-  const abaValida = SECTIONS[aba] && (aba !== "config" || podeConfig) && (aba !== "prevenda" || temPericia(dados.wsId || "")) ? aba : "painel";
+  const abaValida = SECTIONS[aba] && (aba !== "config" || podeConfig) && (aba !== "equipe" || chefe) && (aba !== "prevenda" || temPericia(dados.wsId || "")) ? aba : "painel";
   const Comp = SECTIONS[abaValida];
 
   const botao = (i: Item) => {
@@ -162,7 +168,8 @@ export default function RevisionalLayolt() {
         </nav>
       )}
 
-      <main style={{ flex: "999 1 560px", minWidth: 0 }}>
+      <main style={{ flex: "999 1 560px", minWidth: 0, display: "flex", flexDirection: "column", gap: 14 }}>
+        <BuscaGeral ws={dados.wsId || ""} ir={ir} />
         <Comp dados={dados} ir={ir} alvo={alvo} gestor={gestor} />
       </main>
     </div>
