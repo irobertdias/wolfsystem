@@ -9,6 +9,7 @@ import {
 import { baixarPdfProposta } from "../lib/revisional-pdf";
 import Icone from "../components/a2/Icone";
 import { lerPre, type DadosExtraidos } from "../lib/revisional-extrair";
+import { categoriaRecusa, msgLembrete, respostaRecusa, ROTULO_RECUSA } from "../lib/revisional-recusa";
 
 type Config = {
   empresa_nome: string; empresa_cnpj: string; whatsapp_contato: string; validade_minutos: number;
@@ -237,7 +238,7 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
                 </div>
               ))}
             </div>
-            <ListaPropostas propostas={propostas} config={config} podeExcluir={podeExcluir} onMudou={() => void carregar()}
+            <ListaPropostas propostas={propostas} config={config} podeExcluir={podeExcluir} vendedor={usuarioNome} onMudou={() => void carregar()}
               onEditar={(p) => { setEditando(p); setAba("nova"); window.scrollTo({ top: 0 }); }} />
           </>
         )}
@@ -680,7 +681,7 @@ function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pr
 }
 
 /* ---------- lista ---------- */
-function ListaPropostas({ propostas, config, podeExcluir, onMudou, onEditar }: { propostas: PropostaLista[]; config: Config | null; podeExcluir: boolean; onMudou: () => void; onEditar: (p: PropostaLista) => void }) {
+function ListaPropostas({ propostas, config, podeExcluir, onMudou, onEditar, vendedor = "" }: { propostas: PropostaLista[]; config: Config | null; podeExcluir: boolean; onMudou: () => void; onEditar: (p: PropostaLista) => void; vendedor?: string }) {
   const [filtro, setFiltro] = useState("");
   const [ocupado, setOcupado] = useState("");
   const lista = propostas.filter((p) => !filtro || `${p.cliente_nome} ${p.cliente_documento} ${p.numero}`.toLowerCase().includes(filtro.toLowerCase()));
@@ -692,6 +693,25 @@ function ListaPropostas({ propostas, config, podeExcluir, onMudou, onEditar }: {
       await api(`/api/revisional/propostas/${p.id}`, { method: "PATCH", body: JSON.stringify({ acao: a }) });
       onMudou();
     } catch (e: any) { alert(e.message); } finally { setOcupado(""); }
+  }
+
+  // 5.2: lembra o cliente pelo WhatsApp do celular; renova antes se o link já venceu.
+  async function lembrar(p: PropostaLista) {
+    const janela = window.open("", "_blank");
+    let expira = p.expira_em;
+    const venceu = p.status === "expirada" || p.status === "cancelada" || Date.parse(p.expira_em) <= Date.now();
+    if (venceu) {
+      setOcupado(p.id);
+      try {
+        await api(`/api/revisional/propostas/${p.id}`, { method: "PATCH", body: JSON.stringify({ acao: "renovar" }) });
+        expira = new Date(Date.now() + (config?.validade_minutos || 1440) * 60_000).toISOString();
+        onMudou();
+      } catch (e: any) { janela?.close(); alert(e.message); setOcupado(""); return; }
+      setOcupado("");
+    }
+    const horas = (Date.parse(expira) - Date.now()) / 3600_000;
+    const url = linkWhats(p.cliente_telefone, msgLembrete(p.cliente_nome, p.link, horas, p.visualizacoes > 0));
+    if (janela) janela.location.href = url; else window.open(url, "_blank");
   }
 
   async function excluir(p: PropostaLista) {
@@ -757,6 +777,12 @@ function ListaPropostas({ propostas, config, podeExcluir, onMudou, onEditar }: {
                 <button onClick={() => void baixarPdfProposta({ ...p, cliente_documento: formatarDocumento(p.cliente_documento), empresa: { ...(p.empresa || {}), ...(config?.empresa_nome ? { nome: config.empresa_nome } : {}) }, marca: (config as any)?.marca, criada_em: p.created_at }).catch(() => alert("Não foi possível gerar o PDF"))} className={botaoSec}><Icone nome="download" tamanho={13} />PDF</button>
                 <a href={linkWhats(p.cliente_telefone, mensagemCliente(p.cliente_nome, p.link, Math.max(1, Math.round((new Date(p.expira_em).getTime() - Date.now()) / 60_000))))} target="_blank" rel="noreferrer" className={`${botaoSec} !bg-[var(--w-50)] !text-[var(--w-700)] hover:!bg-[var(--w-100)]`}><Icone nome="whatsapp" tamanho={13} />WhatsApp</a>
                 <a href={p.link} target="_blank" rel="noreferrer" className={botaoSec}><Icone nome="olho" tamanho={13} />Abrir</a>
+                {(p.status === "expirada" || (aberta && (p.visualizacoes === 0 ? Date.now() - Date.parse(p.created_at) > 2 * 3600_000 : true))) && p.cliente_telefone && (
+                  <button disabled={ocupado === p.id} onClick={() => void lembrar(p)} className={`${botaoSec} !bg-[#EFF6FF] !text-[#1D4ED8] hover:!bg-[#DBEAFE]`} title={p.status === "expirada" ? "Renova o link e abre o seu WhatsApp com um lembrete pronto" : "Abre o seu WhatsApp com um lembrete pronto"}>💬 Lembrar cliente</button>
+                )}
+                {p.status === "recusada" && p.cliente_telefone && (
+                  <a href={linkWhats(p.cliente_telefone, respostaRecusa(p.motivo_recusa, p.cliente_nome, vendedor || p.consultor_nome))} target="_blank" rel="noreferrer" className={`${botaoSec} !bg-[#FEF2F2] !text-[#B91C1C] hover:!bg-[#FEE2E2]`} title={`Resposta sugerida para “${ROTULO_RECUSA[categoriaRecusa(p.motivo_recusa)]}” — você revisa e envia`}>💡 Tentar reverter</a>
+                )}
                 {(p.status === "expirada" || p.status === "cancelada" || aberta) && (
                   <button disabled={ocupado === p.id} onClick={() => acao(p, "renovar")} className={botaoSec} title={`Mais ${config?.validade_minutos || 1440} minutos a partir de agora`}><Icone nome="atualizar" tamanho={13} />Renovar</button>
                 )}

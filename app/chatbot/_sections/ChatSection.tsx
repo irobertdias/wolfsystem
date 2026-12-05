@@ -3,6 +3,7 @@ import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, type R
 import { extrairDadosConversa, camposFaltando, mensagemPedirFaltantes, codificarPre, ROTULOS, type CampoRev } from "../../lib/revisional-extrair";
 import { calcularVeiculo, normalizarVeiculo } from "../../lib/revisional";
 import { msgAvaliacao, msgBoasVindas, msgIndicacao } from "../../lib/revisional-posvenda";
+import { msgLembrete, respostaRecusa } from "../../lib/revisional-recusa";
 import { dataUltimaMensagem, ordenarAtendimentos, capturarPosicaoLista, restaurarPosicaoLista, type PosicaoLista, type OrdemAtendimentos } from "../../lib/ordenacao-atendimentos";
 import { criarIndiceUltimasMensagens } from "../../lib/ultima-mensagem-atendimentos";
 import { deveNotificarAtendimento } from "../../lib/notificacoes-atendimento";
@@ -3698,6 +3699,8 @@ export function ChatSection() {
                     {p.status === "aceita" && !p.contrato_gerado && p.pode_mexer && btn("Gerar contrato", () => window.open(`/crm/contratos?revisional=${p.id}`, "_blank"), true)}
                     {(p.status === "expirada" || p.status === "cancelada") && p.pode_mexer && btn(acaoRev === p.id ? "Renovando…" : "Renovar e reenviar", () => void renovarPropostaRev(p), true, acaoRev === p.id)}
                     {["enviada", "visualizada"].includes(p.status) && btn("Copiar link", () => { void navigator.clipboard?.writeText(p.link); })}
+                    {["enviada", "visualizada"].includes(p.status) && btn("💬 Lembrar", () => setMensagem(msgLembrete(p.cliente_nome, p.link, (Date.parse(p.expira_em) - Date.now()) / 3600_000, p.visualizacoes > 0)))}
+                    {p.status === "recusada" && btn("💡 Tentar reverter", () => setMensagem(respostaRecusa(p.motivo_recusa, p.cliente_nome, String(usuariosWs.find((u) => u.email?.toLowerCase() === user?.email?.toLowerCase())?.nome || ""))), true)}
                     {/* Não abre o link do cliente aqui: contaria como se o cliente tivesse visto. */}
                     {btn("Ver no painel", () => window.open(`/crm/propostas-revisional`, "_blank"))}
                   </div>

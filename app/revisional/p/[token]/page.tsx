@@ -2,6 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { MOTIVOS_RECUSA } from "../../../lib/revisional-recusa";
 import { brl, pctBR, nomeModalidadeEmprestimo } from "../../../lib/revisional";
 import { baixarPdfProposta } from "../../../lib/revisional-pdf";
 import { varsMarca, type MarcaRevisional } from "../../../lib/revisional-marca";
@@ -432,6 +433,7 @@ export default function PropostaRevisionalPage() {
             ) : (
               <div>
                 <div className="text-[14px] font-semibold">Tem certeza que deseja recusar?</div>
+                <div className="mt-2 flex flex-wrap gap-1.5">{MOTIVOS_RECUSA.map((m) => <button key={m} type="button" onClick={() => setMotivo(m)} className={`rounded-full border px-2.5 py-1 text-[12px] font-semibold ${motivo === m ? "border-emerald-500 bg-emerald-50 text-emerald-700" : "border-slate-200 text-slate-600"}`}>{m}</button>)}</div>
                 <textarea value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Conte o motivo (opcional)" className="mt-2 w-full rounded-xl border border-slate-200 p-2.5 text-[13px] outline-none focus:border-emerald-500" rows={2} />
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <button onClick={() => setConfirmarRecusa(false)} className="rounded-xl border border-slate-200 py-2.5 text-[13px] font-medium">Voltar</button>
