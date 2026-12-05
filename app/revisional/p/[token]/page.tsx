@@ -404,6 +404,7 @@ export default function PropostaRevisionalPage() {
               )}
             </div>
           )}
+          {proposta.status === "aceita" && <AreaCliente token={token} />}
           <button onClick={baixarPdf} disabled={gerandoPdf} className="flex w-full items-center justify-center gap-2.5 rounded-[22px] bg-white shadow-[0_1px_2px_rgba(16,24,40,.04),0_14px_32px_-18px_rgba(16,24,40,.22)] py-4 text-[14px] font-bold text-slate-700 shadow-sm transition hover:border-emerald-300 hover:text-emerald-700 disabled:opacity-60 print:hidden">
             <span className="flex h-7 w-9 items-center justify-center rounded-lg bg-red-50 text-[11.5px] font-black tracking-wide text-red-600">PDF</span>
             {gerandoPdf ? "Gerando PDF…" : "Baixar PDF da proposta"}
@@ -445,5 +446,81 @@ export default function PropostaRevisionalPage() {
         </div>
       )}
     </main>
+  );
+}
+
+/* ---------- depois do aceite: acompanhe seu caso + envio de documentos (5.3 e 5.4) ---------- */
+type Passo = { titulo: string; feito: boolean; atual?: boolean; quando?: string | null };
+function AreaCliente({ token }: { token: string }) {
+  const [d, setD] = useState<{ documentos: string[]; tipos: Record<string, string>; passos: Passo[]; encerrado: boolean; pronto: boolean } | null>(null);
+  const [enviando, setEnviando] = useState("");
+  const [erro, setErro] = useState("");
+  const carregar = async () => {
+    try {
+      const r = await fetch(`/api/revisional/publica/${encodeURIComponent(token)}/documentos`, { cache: "no-store" });
+      const j = await r.json();
+      if (r.ok && j.success) setD(j);
+    } catch {}
+  };
+  useEffect(() => { void carregar(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function enviar(tipo: string, arq?: File | null) {
+    if (!arq) return;
+    setEnviando(tipo); setErro("");
+    try {
+      const fd = new FormData(); fd.append("tipo", tipo); fd.append("arquivo", arq);
+      const r = await fetch(`/api/revisional/publica/${encodeURIComponent(token)}/documentos`, { method: "POST", body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.success) throw new Error(j.error || "Não foi possível enviar");
+      await carregar();
+    } catch (e: any) { setErro(e.message); } finally { setEnviando(""); }
+  }
+  if (!d) return null;
+  const atual = d.passos.findIndex((p) => !p.feito);
+  return (
+    <>
+      <Card>
+        <Titulo icone="⚖️">Acompanhe seu caso</Titulo>
+        {d.encerrado ? <p className="mt-2 text-[13px] text-slate-600">Este caso foi encerrado. Qualquer dúvida, fale com seu consultor.</p> : (
+          <ol className="mt-3 space-y-0">
+            {d.passos.map((p, i) => {
+              const agora = i === atual;
+              return (
+                <li key={p.titulo} className="flex gap-3">
+                  <div className="flex flex-col items-center">
+                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ${p.feito ? "bg-emerald-600 text-white" : agora ? "bg-amber-100 text-amber-700 ring-2 ring-amber-300" : "bg-slate-100 text-slate-400"}`}>{p.feito ? "✓" : i + 1}</span>
+                    {i < d.passos.length - 1 && <span className={`w-0.5 flex-1 ${p.feito ? "bg-emerald-300" : "bg-slate-200"}`} style={{ minHeight: 18 }} />}
+                  </div>
+                  <div className="pb-3">
+                    <div className={`text-[13.5px] ${p.feito ? "font-semibold text-slate-800" : agora ? "font-bold text-amber-700" : "text-slate-400"}`}>{p.titulo}{agora ? " — em andamento" : ""}</div>
+                    {p.feito && p.quando && <div className="text-[11.5px] text-slate-400">{new Date(p.quando).toLocaleDateString("pt-BR")}</div>}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        <p className="mt-1 text-[11.5px] text-slate-400">Guarde este link: ele mostra sempre a etapa atual do seu caso.</p>
+      </Card>
+      {d.pronto && !d.encerrado && (
+        <Card>
+          <Titulo icone="📂">Envie seus documentos</Titulo>
+          <p className="mt-1 text-[12.5px] text-slate-500">Tire uma foto bem nítida ou envie o PDF. Os arquivos vão direto para o seu consultor.</p>
+          {erro && <div className="mt-2 rounded-xl bg-red-50 p-2.5 text-[12.5px] text-red-700">{erro}</div>}
+          <div className="mt-3 space-y-2">
+            {Object.entries(d.tipos).map(([k, rotulo]) => {
+              const ok = d.documentos.includes(k);
+              return (
+                <label key={k} className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3 ${ok ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                  <span className={`flex h-8 w-8 items-center justify-center rounded-full text-[14px] ${ok ? "bg-emerald-600 text-white" : "bg-slate-100"}`}>{ok ? "✓" : "📄"}</span>
+                  <span className="flex-1 text-[13.5px] font-semibold text-slate-700">{rotulo}{k === "outro" ? <span className="font-normal text-slate-400"> (opcional)</span> : null}</span>
+                  <span className="text-[12.5px] font-bold text-emerald-700">{enviando === k ? "Enviando…" : ok ? "Enviar outro" : "Enviar"}</span>
+                  <input type="file" accept="image/*,application/pdf" className="hidden" disabled={!!enviando} onChange={(e) => { void enviar(k, e.target.files?.[0]); e.target.value = ""; }} />
+                </label>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+    </>
   );
 }
