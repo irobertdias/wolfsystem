@@ -224,7 +224,7 @@ export default function ContratosPage() {
     revisionalTratada.current = true;
     (async () => {
       try {
-        const lista = await (await requisicao(`/api/revisional/propostas?workspace=${encodeURIComponent(workspaceId)}`)).json();
+        const lista = await (await requisicao(`/api/revisional/propostas?workspace=${encodeURIComponent(workspaceId)}&incluir=${id}`)).json();
         const p = (lista.propostas || []).find((x: any) => x.id === id);
         if (!p) throw new Error("Proposta não encontrada ou sem acesso");
         if (p.status !== "aceita") throw new Error("Essa proposta ainda não foi aceita pelo cliente");

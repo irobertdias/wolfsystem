@@ -6,7 +6,7 @@ import {
 } from "../../../lib/revisional";
 import {
   SEM_CACHE, exigirRevisional, lerConfig, lerConfigCrm, linkPublico, novoNumero, novoToken, podeConfigurarRevisional,
-  podeExcluirRevisional, statusEfetivo, limitarMinutos,
+  podeExcluirRevisional, statusEfetivo, limitarMinutos, atendeTelefone,
 } from "../_shared";
 
 function veTodas(acesso: AcessoWolf) {
@@ -26,8 +26,17 @@ export async function GET(request: NextRequest) {
       .order("created_at", { ascending: false })
       .limit(300);
     if (!veTodas(acesso)) query = query.eq("consultor_email", acesso.email);
-    const { data, error } = await query;
+    const { data: base, error } = await query;
     if (error) throw error;
+    const data = [...(base || [])];
+    // ?incluir=<id>: a proposta do cliente que este vendedor está atendendo (ex.: feita pela IA) — para gerar o contrato pelo chat.
+    const incluir = request.nextUrl.searchParams.get("incluir") || "";
+    if (!veTodas(acesso) && /^[0-9a-f-]{36}$/i.test(incluir) && !data.some((x) => x.id === incluir)) {
+      const { data: extra } = await supabaseServer.from("revisional_propostas")
+        .select("id,numero,token,tipo,status,cliente_nome,cliente_documento,cliente_telefone,consultor_nome,consultor_email,resultado,dados,empresa,expira_em,visualizada_em,visualizacoes,respondida_em,motivo_recusa,created_at")
+        .eq("workspace_id", acesso.workspaceId).eq("id", incluir).maybeSingle();
+      if (extra && await atendeTelefone(acesso, extra.cliente_telefone)) data.unshift(extra);
+    }
     const [config, crm] = await Promise.all([lerConfig(acesso.workspaceId), lerConfigCrm(acesso.workspaceId)]);
     const propostas = (data || []).map((p) => ({
       ...p,

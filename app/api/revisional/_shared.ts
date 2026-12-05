@@ -145,3 +145,16 @@ export function statusEfetivo(p: { status: string; expira_em: string }) {
 }
 
 export const SEM_CACHE = { "Cache-Control": "no-store, no-cache, must-revalidate" };
+
+/** O usuário está atendendo (é o atendente da conversa de) este telefone? */
+export async function atendeTelefone(acesso: AcessoWolf, telefone: unknown): Promise<boolean> {
+  const semPais = (v: unknown) => { const d = String(v ?? "").replace(/\D/g, ""); return d.startsWith("55") && d.length >= 12 ? d.slice(2) : d; };
+  const n = semPais(telefone);
+  if (n.length < 10) return false;
+  const [{ data: ats }, { data: eu }] = await Promise.all([
+    supabaseServer.from("atendimentos").select("numero,atendente").eq("workspace_id", acesso.workspaceId).like("numero", `%${n.slice(-8)}`).limit(5),
+    supabaseServer.from("usuarios_workspace").select("nome").eq("workspace_id", acesso.workspaceId).ilike("email", acesso.email).limit(1).maybeSingle(),
+  ]);
+  const meus = [acesso.email, String((eu as any)?.nome || "")].map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return ((ats as any[]) || []).some((a) => semPais(a.numero).slice(0, 2) === n.slice(0, 2) && meus.includes(String(a.atendente || "").trim().toLowerCase()));
+}

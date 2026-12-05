@@ -428,6 +428,41 @@ export function ChatSection() {
     return { d, faltando: camposFaltando(d) };
   }, [historico, atendimentoAtivo, wsId]);
   useEffect(() => { setShowDadosRev(false); }, [atendimentoAtivo?.numero]);
+  // Revisional: propostas deste cliente (abriu? aceitou? venceu?) na faixa do topo da conversa.
+  const [propsRev, setPropsRev] = useState<any[]>([]);
+  const [acaoRev, setAcaoRev] = useState("");
+  const temRev = !!dadosRev;
+  const numeroRev = atendimentoAtivo?.numero || "";
+  const carregarPropsRev = async (numero: string) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const r = await fetch(`/api/revisional/propostas/conversa?workspace=${encodeURIComponent(wsId)}&numero=${encodeURIComponent(numero)}`, { cache: "no-store", headers: session ? { Authorization: `Bearer ${session.access_token}` } : {} });
+      const j = await r.json().catch(() => ({}));
+      if (numero === numeroAtivoRevRef.current) setPropsRev(j.propostas || []);
+    } catch {}
+  };
+  const numeroAtivoRevRef = useRef("");
+  useEffect(() => {
+    numeroAtivoRevRef.current = numeroRev;
+    setPropsRev([]);
+    if (!temRev || !numeroRev) return;
+    void carregarPropsRev(numeroRev);
+    const t = setInterval(() => { void carregarPropsRev(numeroRev); }, 30_000);
+    return () => clearInterval(t);
+  }, [temRev, numeroRev, wsId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const renovarPropostaRev = async (p: any) => {
+    setAcaoRev(p.id);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const r = await fetch(`/api/revisional/propostas/${p.id}`, { method: "PATCH", headers: { "Content-Type": "application/json", ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}) }, body: JSON.stringify({ workspace: wsId, acao: "renovar" }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.success) throw new Error(j.error || "Não foi possível renovar a proposta");
+      const primeiro = String(p.cliente_nome || "").trim().split(/\s+/)[0] || "";
+      setMensagem(`Oi${primeiro ? " " + primeiro : ""}! Renovei a sua análise para você conseguir ver com calma 😊\n\n${p.link}\n\nQualquer dúvida, é só me chamar aqui.`);
+      await carregarPropsRev(numeroRev);
+    } catch (e: any) { alert(e.message); }
+    finally { setAcaoRev(""); }
+  };
   const sincronizadorHistoricoRef = useRef<{ workspace: string; numero: string; canal?: number; atualizar: () => Promise<void> } | null>(null);
   const [enviandoMsg, setEnviandoMsg] = useState(false);
   // Trava síncrona: o state só atualiza no próximo render e permitia dois disparos
@@ -3460,6 +3495,43 @@ export function ChatSection() {
                 )}
               </div>
             </div>
+
+            {temRev && propsRev[0] && (() => {
+              const p = propsRev[0];
+              const ha = (iso?: string | null) => {
+                if (!iso) return "";
+                const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+                return min < 1 ? "agora" : min < 60 ? `há ${min} min` : min < 1440 ? `há ${Math.round(min / 60)}h` : `há ${Math.round(min / 1440)} dia${min >= 2880 ? "s" : ""}`;
+              };
+              const vence = (() => { const m = Math.round((Date.parse(p.expira_em) - Date.now()) / 60000); return m <= 0 ? "" : m < 60 ? `vence em ${m} min` : m < 2880 ? `vence em ${Math.round(m / 60)}h` : `vence em ${Math.round(m / 1440)} dias`; })();
+              const e = p.status === "aceita"
+                ? { cor: "#047857", fundo: "#ECFDF5", borda: "#A7F3D0", icone: "✅", texto: <>Proposta nº {p.numero} <b>aceita</b> {ha(p.respondida_em)}{p.contrato_gerado ? " · contrato já gerado" : ""}</> }
+                : p.status === "recusada"
+                ? { cor: "#B91C1C", fundo: "#FEF2F2", borda: "#FECACA", icone: "✋", texto: <>Proposta nº {p.numero} <b>recusada</b> {ha(p.respondida_em)}{p.motivo_recusa ? ` — “${String(p.motivo_recusa).slice(0, 80)}”` : ""}</> }
+                : p.status === "expirada"
+                ? { cor: "#92400E", fundo: "#FFFBEB", borda: "#FDE68A", icone: "⌛", texto: <>Proposta nº {p.numero} <b>venceu</b>{p.visualizada_em ? ` · o cliente abriu ${p.visualizacoes > 1 ? p.visualizacoes + " vezes" : "1 vez"}` : " sem o cliente abrir"}</> }
+                : p.status === "cancelada"
+                ? { cor: "#475569", fundo: "#F8FAFC", borda: "#E2E8F0", icone: "🚫", texto: <>Proposta nº {p.numero} cancelada</> }
+                : p.visualizada_em
+                ? { cor: "#1D4ED8", fundo: "#EFF6FF", borda: "#BFDBFE", icone: "👀", texto: <>Proposta nº {p.numero} <b>aberta pelo cliente</b>{p.visualizacoes > 1 ? ` ${p.visualizacoes} vezes` : ""} · {ha(p.visualizada_em)}{vence ? ` · ${vence}` : ""}</> }
+                : { cor: "#475569", fundo: "#F8FAFC", borda: "#E2E8F0", icone: "📨", texto: <>Proposta nº {p.numero} enviada {ha(p.created_at)} · <b>cliente ainda não abriu</b>{vence ? ` · ${vence}` : ""}</> };
+              const btn = (rotulo: string, onClick: () => void, forte = false, off = false) => (
+                <button onClick={onClick} disabled={off} style={{ border: "none", cursor: off ? "default" : "pointer", fontSize: 12, fontWeight: 800, height: 30, padding: "0 12px", borderRadius: 9, whiteSpace: "nowrap", opacity: off ? 0.6 : 1, background: forte ? "linear-gradient(140deg, var(--w-500), var(--w-600))" : "#FFFFFF", color: forte ? "#FFFFFF" : e.cor, boxShadow: forte ? "0 6px 14px -8px rgba(5,150,105,.8)" : `inset 0 0 0 1px ${e.borda}` }}>{rotulo}</button>
+              );
+              return (
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: isMobile ? "8px 10px" : "8px 16px", background: e.fundo, borderBottom: `1px solid ${e.borda}`, color: e.cor, fontSize: 12.5, flexShrink: 0 }}>
+                  <span style={{ fontSize: 14 }}>{e.icone}</span>
+                  <span style={{ flex: "1 1 220px", minWidth: 0 }}>{e.texto}{propsRev.length > 1 && <span style={{ opacity: 0.7 }}> · +{propsRev.length - 1} anterior{propsRev.length > 2 ? "es" : ""}</span>}</span>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {p.status === "aceita" && !p.contrato_gerado && p.pode_mexer && btn("Gerar contrato", () => window.open(`/crm/contratos?revisional=${p.id}`, "_blank"), true)}
+                    {(p.status === "expirada" || p.status === "cancelada") && p.pode_mexer && btn(acaoRev === p.id ? "Renovando…" : "Renovar e reenviar", () => void renovarPropostaRev(p), true, acaoRev === p.id)}
+                    {["enviada", "visualizada"].includes(p.status) && btn("Copiar link", () => { void navigator.clipboard?.writeText(p.link); })}
+                    {/* Não abre o link do cliente aqui: contaria como se o cliente tivesse visto. */}
+                    {btn("Ver no painel", () => window.open(`/crm/propostas-revisional`, "_blank"))}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div ref={scrollContainerRef} onScroll={onScrollChat} style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", padding: isMobile ? "12px 10px" : "24px clamp(16px, 4vw, 48px)", display: "flex", flexDirection: "column", gap: 10 }}>
               {historico.length === 0

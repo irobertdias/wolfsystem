@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { autenticarWorkspace, respostaErroAcesso, supabaseServer } from "../../../_auth";
-import { SEM_CACHE, exigirRevisional, lerConfig, limitarMinutos, podeExcluirRevisional } from "../../_shared";
+import { SEM_CACHE, atendeTelefone, exigirRevisional, lerConfig, limitarMinutos, podeExcluirRevisional } from "../../_shared";
 import { linhaCrmDaProposta } from "../../../../lib/revisional-contrato";
 import {
   calcularImovel, calcularVeiculo, normalizarImovel, normalizarVeiculo, normalizarDados, tipoRevisional, validarDados,
@@ -94,8 +94,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       .eq("id", id).eq("workspace_id", acesso.workspaceId).maybeSingle();
     if (error) throw error;
     if (!proposta) return NextResponse.json({ success: false, error: "Proposta não encontrada" }, { status: 404 });
-    const gestor = acesso.isSuperAdmin || acesso.isDono || acesso.isAdministrador || acesso.permissoes.revisional_todas === true;
-    if (!gestor && proposta.consultor_email !== acesso.email) {
+    const gestor = acesso.isSuperAdmin || acesso.isDono || acesso.isAdministrador || acesso.perfil === "Administrador" || acesso.perfil === "Supervisor" || acesso.permissoes.revisional_todas === true;
+    // Quem está atendendo o cliente no WhatsApp pode renovar a proposta dele (ex.: feita pela IA).
+    if (!gestor && proposta.consultor_email !== acesso.email && !(["renovar", "cliente_crm", "contrato_gerado"].includes(body.acao) && await atendeTelefone(acesso, proposta.cliente_telefone))) {
       return NextResponse.json({ success: false, error: "Proposta de outro consultor" }, { status: 403 });
     }
     // Proposta aceita: garantir o cliente no CRM e marcar o contrato como gerado.
