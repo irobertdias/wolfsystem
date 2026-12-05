@@ -22,6 +22,14 @@ async function api(url: string, init?: RequestInit) {
   return r;
 }
 async function blobUrl(url: string) { const r = await api(url); return URL.createObjectURL(await r.blob()); }
+// Avatar com iniciais (mesma paleta suave da tela de Contatos).
+const CORES = [{ bg: "#EEF2FF", fg: "#4338CA" }, { bg: "#ECFDF5", fg: "#047857" }, { bg: "#FFF7ED", fg: "#C2410C" }, { bg: "#F0F9FF", fg: "#0369A1" }, { bg: "#FDF2F8", fg: "#BE185D" }, { bg: "#F1F5F9", fg: "#334155" }];
+function Avatar({ nome, tam = 38 }: { nome: string; tam?: number }) {
+  let h = 0; for (const ch of String(nome || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const c = CORES[h % CORES.length];
+  const ini = String(nome || "?").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
+  return <span style={{ width: tam, height: tam, borderRadius: tam / 2.6, background: c.bg, color: c.fg, display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: tam * 0.36, flexShrink: 0 }}>{ini}</span>;
+}
 const quando = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
 const AVISO_ETAPA: Record<string, string> = {
@@ -84,7 +92,15 @@ export default function Vendas({ dados, ir }: any) {
         empty={carregando && !vendas.length ? <span style={{ color: "#94A3B8" }}>Carregando…</span> : lista.length === 0 ? <Vazio icone="💼" titulo={vendas.length ? "Nenhuma venda encontrada" : "Nenhuma venda ainda"} sub={vendas.length ? "Mude a busca ou os filtros." : "Quando um cliente aceitar a proposta ou assinar o contrato, a venda aparece aqui sozinha."} /> : undefined}>
         {lista.map((v) => { const e = etapa(v.etapa); return (
           <tr key={v.id} style={{ cursor: "pointer" }} onClick={() => setAberta(v.id)}>
-            <td style={tdStyle}><div style={{ fontWeight: 700 }}>{v.cliente}{v.tem_selfie ? " 🤳" : ""}</div><div style={{ fontSize: 12, color: "#94A3B8" }}>{v.cpf || v.telefone || "—"}</div></td>
+            <td style={tdStyle}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <Avatar nome={v.cliente} />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>{v.cliente}{v.tem_selfie && <span title="Selfie registrada na assinatura" style={{ fontSize: 10.5, fontWeight: 800, color: "#047857", background: "#ECFDF5", borderRadius: 999, padding: "2px 7px" }}>SELFIE</span>}</div>
+                  <div style={{ fontSize: 12, color: "#94A3B8" }}>{[v.cpf, v.telefone].filter(Boolean).join(" · ") || "—"}</div>
+                </div>
+              </div>
+            </td>
             <td style={tdStyle}>{v.vendedor}</td>
             <td style={tdStyle}>{v.banco || "—"}</td>
             <td style={{ ...tdStyle, textAlign: "right", fontWeight: 700 }}>{v.honorarios ? brl(v.honorarios) : "—"}</td>
@@ -199,16 +215,32 @@ function PastaVenda({ ws, id, onClose, onMudou, ir }: { ws: string; id: number; 
         <Btn variante="ghost" onClick={() => ir?.("contratos", { contratoId: cli.id })}>Ficha do contrato</Btn>
         <Btn onClick={() => baixar(`/api/revisional/vendas/${id}/zip?workspace=${encodeURIComponent(ws)}`, `venda-${id}.zip`, "zip")} disabled={!!ocupado}>{ocupado === "zip" ? "Montando a pasta…" : "⬇ Baixar pasta completa (ZIP)"}</Btn>
       </>}>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <Pill texto={p.situacao.label} cor={p.situacao.cor} /><Pill texto={`${e.icone} ${e.label}`} cor={e.cor} />
-        <span style={{ fontSize: 12.5, color: "#64748B" }}>Vendedor: <b>{cli.vendedor}</b></span>
+      {/* Cabeçalho da pasta: quem é, situação e quanto do checklist já está pronto */}
+      <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", background: "linear-gradient(135deg, var(--w-50), #FFFFFF 70%)", border: "1px solid #EEF2F1", borderRadius: 18, padding: "14px 16px" }}>
+        <Avatar nome={cli.nome} tam={48} />
+        <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+          <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A", letterSpacing: "-.01em" }}>{cli.nome}</div>
+          <div style={{ fontSize: 12.5, color: "#64748B" }}>{[cli.cpf, cli.telefone].filter(Boolean).join(" · ") || "—"} · Vendedor: <b style={{ color: "#334155" }}>{cli.vendedor}</b></div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}><Pill texto={p.situacao.label} cor={p.situacao.cor} /><Pill texto={`${e.icone} ${e.label}`} cor={e.cor} /></div>
+        </div>
+        {(() => { const ok = p.checklist.filter((c: any) => c.ok).length, tot = p.checklist.length; return (
+          <div style={{ flex: "0 1 200px", minWidth: 160 }} title={faltam.length ? `Falta: ${faltam.map((f: any) => f.label).join(", ")}` : "Tudo pronto"}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 700, color: "#64748B", marginBottom: 5 }}><span>Checklist</span><span style={{ color: ok === tot ? "#047857" : "#334155" }}>{ok}/{tot}</span></div>
+            <div style={{ height: 8, borderRadius: 999, background: "#EEF2F1", overflow: "hidden" }}><div style={{ width: `${(ok / tot) * 100}%`, height: "100%", borderRadius: 999, background: ok === tot ? "#10B981" : "linear-gradient(90deg, var(--w-400, #34d399), var(--w-600))", transition: "width .3s" }} /></div>
+          </div>
+        ); })()}
       </div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", borderBottom: "1px solid #EEF2F1", paddingBottom: 8 }}>
-        {ABAS.map(([k, l]) => <button key={k} onClick={() => setAba(k)} style={{ border: 0, cursor: "pointer", borderRadius: 10, padding: "8px 12px", fontSize: 13, fontWeight: 800, background: aba === k ? "var(--w-50)" : "transparent", color: aba === k ? "var(--w-700)" : "#64748B" }}>{l}</button>)}
+      <div style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "#F3F6F5", borderRadius: 14, padding: 4 }}>
+        {ABAS.map(([k, l]) => {
+          const n = k === "documentos" ? p.documentos.length + (p.anexos || []).length : k === "contrato" ? p.contratos.length : 0;
+          return <button key={k} onClick={() => setAba(k)} style={{ border: 0, cursor: "pointer", borderRadius: 11, padding: "8px 12px", fontSize: 13, fontWeight: 800, background: aba === k ? "#FFFFFF" : "transparent", color: aba === k ? "var(--w-700)" : "#64748B", boxShadow: aba === k ? "0 1px 2px rgba(16,24,40,.08)" : "none", display: "inline-flex", alignItems: "center", gap: 6, transition: "background .15s" }}>
+            {l}{n > 0 && <span style={{ fontSize: 11, fontWeight: 800, background: aba === k ? "var(--w-50)" : "#E2E8F0", color: aba === k ? "var(--w-700)" : "#475569", borderRadius: 999, padding: "1px 7px" }}>{n}</span>}
+          </button>;
+        })}
       </div>
 
       {aba === "resumo" && <>
-        <Card titulo={faltam.length ? `Checklist — falta ${faltam.length}` : "Checklist — pronta para o departamento ✅"} pad={16}>
+        <Card titulo={faltam.length ? `Falta ${faltam.length} para ficar pronta` : "Pronta para o departamento ✅"} pad={16}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>{p.checklist.map((c: any) => <span key={c.chave} style={{ padding: "6px 10px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: c.ok ? "#ECFDF5" : "#FEF2F2", color: c.ok ? "#047857" : "#B91C1C" }}>{c.ok ? "✓" : "✗"} {c.label}</span>)}</div>
         </Card>
         <Card titulo="Cliente" pad={16}>
