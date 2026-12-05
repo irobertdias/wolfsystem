@@ -494,6 +494,7 @@ export function ChatSection() {
   };
   const carregarRetornos = async () => { try { setRetornos((await chamarRetornos("GET")).itens || []); } catch {} };
   useEffect(() => { if (temRev && wsId) void carregarRetornos(); }, [temRev, wsId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [showLigar, setShowLigar] = useState(false);
   useEffect(() => { setShowRetorno(false); }, [numeroRev]);
   const fim8 = (n: unknown) => String(n || "").replace(/\D/g, "").slice(-8);
   const retornoDaConversa = numeroRev ? retornos.find((r) => fim8(r.numero) === fim8(numeroRev) && Date.parse(r.quando) > Date.now() - 86400000) : undefined;
@@ -3427,7 +3428,38 @@ export function ChatSection() {
                         ⏰{!isMobile && (retornoDaConversa ? quandoRetorno(retornoDaConversa.quando) : "Retorno")}
                       </button>
                     )}
-                    {!dadosRev && !isMobile && (permissoes.vendas_proprio || permissoes.vendas_equipe) && atendimentoAtivo.atendente !== "BOT" && atendimentoAtivo.status !== "pendente" && (
+                    {(() => {
+                      // 5.9 (versão simples): ligar pelo celular do vendedor ou pedir para o cliente ligar (grátis para a empresa).
+                      const dig = numeroSanitizado(atendimentoAtivo.numero).replace(/\D/g, "");
+                      if (dig.length < 10 || dig.length > 13 || /@g\.us/.test(String(atendimentoAtivo.numero))) return null;
+                      const fone = dig.length <= 11 ? `55${dig}` : dig;
+                      return (
+                        <div style={{ position: "relative" }}>
+                          <button onClick={() => setShowLigar((v) => !v)} title="Ligar para o cliente"
+                            style={{ background: showLigar ? "var(--w-50)" : "#F3F6F5", border: "none", color: "#334155", cursor: "pointer", fontSize: 14, fontWeight: 800, height: 40, padding: "0 12px", borderRadius: 11, display: "flex", alignItems: "center", gap: 6 }}>
+                            📞{!isMobile && <span style={{ fontSize: 12.5 }}>Ligar</span>}
+                          </button>
+                          {showLigar && (
+                            <>
+                              <div onClick={() => setShowLigar(false)} style={{ position: "fixed", inset: 0, zIndex: 109 }} />
+                              <div style={{ position: "absolute", top: 46, right: 0, zIndex: 110, width: 290, background: "#fff", borderRadius: 14, boxShadow: "0 18px 40px -12px rgba(16,24,40,.35)", padding: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                                <a href={`tel:+${fone}`} onClick={() => setShowLigar(false)} style={{ textDecoration: "none", color: "#0F172A", padding: "10px 12px", borderRadius: 10, background: "#F7FAF9", fontSize: 13 }}>
+                                  <b>📱 Ligar pelo celular</b><div style={{ fontSize: 11.5, color: "#64748B" }}>Abre a ligação no seu celular (no PC, pelo app Vincular ao Celular)</div>
+                                </a>
+                                <button onClick={() => { setMensagem("Se preferir, pode me ligar aqui pelo WhatsApp mesmo: é só tocar no ícone do telefone 📞 no alto desta conversa. Fico no aguardo!"); setShowLigar(false); }}
+                                  style={{ textAlign: "left", border: "none", cursor: "pointer", color: "#0F172A", padding: "10px 12px", borderRadius: 10, background: "#F7FAF9", fontSize: 13 }}>
+                                  <b>💬 Pedir para o cliente ligar</b><div style={{ fontSize: 11.5, color: "#64748B" }}>Ligação que o cliente faz pelo WhatsApp não custa nada para a empresa</div>
+                                </button>
+                                <button onClick={() => { void navigator.clipboard?.writeText(`+${fone}`); setShowLigar(false); }}
+                                  style={{ textAlign: "left", border: "none", cursor: "pointer", color: "#334155", padding: "8px 12px", borderRadius: 10, background: "transparent", fontSize: 12.5 }}>
+                                  Copiar número +{fone}
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}                    {!dadosRev && !isMobile && (permissoes.vendas_proprio || permissoes.vendas_equipe) && atendimentoAtivo.atendente !== "BOT" && atendimentoAtivo.status !== "pendente" && (
                       <button onClick={() => window.open(`/crm/proposta?nome=${encodeURIComponent(atendimentoAtivo.nome)}&numero=${encodeURIComponent(numeroSanitizado(atendimentoAtivo.numero))}`, "_blank")}
                         title="Finalizar venda — abre a tela de proposta em nova aba"
                         style={{ background: "var(--w-50)", border: "none", color: "var(--w-700)", cursor: "pointer", fontSize: 13, fontWeight: 800, height: 40, padding: "0 14px", borderRadius: 11, display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
