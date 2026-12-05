@@ -314,6 +314,40 @@ function dadosParaForm(p: PropostaLista): Record<string, any> {
   return d;
 }
 
+// Aviso de cliente repetido: o CPF ou o telefone digitado já é cliente de outro
+// vendedor (evita briga e venda em dobro) ou já tem proposta sua.
+function AvisoRepetido({ documento, telefone }: { documento: string; telefone: string }) {
+  const [aviso, setAviso] = useState<{ outros: { vendedor: string; tipo: string; quando: string }[]; meus: any[] } | null>(null);
+  const cpf = documento.replace(/\D/g, ""), fone = telefone.replace(/\D/g, "");
+  const termo = cpf.length === 11 || cpf.length === 14 ? cpf : fone.length >= 10 ? fone : "";
+  useEffect(() => {
+    if (!termo) { setAviso(null); return; }
+    let vivo = true;
+    const t = setTimeout(async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        const r = await fetch(`/api/revisional/busca?q=${encodeURIComponent(termo)}`, { cache: "no-store", headers: session ? { Authorization: `Bearer ${session.access_token}` } : {} });
+        const d = r.ok ? await r.json() : null;
+        if (!vivo || !d) return;
+        const meus = (d.resultados || []).filter((x: any) => x.tipo === "proposta" || x.tipo === "cliente");
+        setAviso({ outros: d.repetido || [], meus });
+      } catch { if (vivo) setAviso(null); }
+    }, 500);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [termo]);
+  if (!aviso || (!aviso.outros.length && !aviso.meus.length)) return null;
+  return (
+    <div className={`flex items-start gap-2.5 rounded-xl px-3.5 py-3 text-[13px] ${aviso.outros.length ? "bg-[#FFFBEB] text-[#92400E] shadow-[inset_0_0_0_1.5px_#FDE68A]" : "bg-[var(--w-50)] text-[var(--w-800)] shadow-[inset_0_0_0_1.5px_var(--w-200)]"}`}>
+      <span className="text-[16px]">{aviso.outros.length ? "⚠️" : "ℹ️"}</span>
+      <span>
+        {aviso.outros.length > 0 && <>Esse cliente já está com <b>{aviso.outros.map((o) => o.vendedor).join(", ")}</b> (desde {new Date(aviso.outros[0].quando).toLocaleDateString("pt-BR")}). Combine com o colega antes de enviar, para não haver venda em dobro.</>}
+        {aviso.outros.length > 0 && aviso.meus.length > 0 && <br />}
+        {aviso.meus.length > 0 && <>Você já tem {aviso.meus.length} registro{aviso.meus.length > 1 ? "s" : ""} deste cliente: {aviso.meus.slice(0, 2).map((m: any) => m.titulo).join("; ")}.</>}
+      </span>
+    </div>
+  );
+}
+
 // Dados lidos da conversa → campos do formulário (só o que foi encontrado).
 function preParaForm(p: DadosExtraidos | null | undefined, tipo: TipoRevisional): Record<string, any> {
   if (!p || (p.tipo && p.tipo !== tipo)) return {};
@@ -486,6 +520,7 @@ function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pr
             <Campo rotulo="WhatsApp" dica="Para enviar o link direto"><Texto valor={cliente.telefone} onChange={(v) => setCliente((c) => ({ ...c, telefone: v }))} inputMode="tel" placeholder="(62) 99999-9999" /></Campo>
             <Campo rotulo="Consultor"><Texto valor={consultor} onChange={setConsultor} /></Campo>
           </div>
+          {!editar && <AvisoRepetido documento={cliente.documento} telefone={cliente.telefone} />}
         </Secao>
 
         {tipo === "imovel" ? (

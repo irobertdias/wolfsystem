@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Page, PageHeader, Card, Btn, Banner, Field, Row, Table, IconBtn, inputSm, tdStyle } from "../../financeiro/_sections/_ui";
 import { salvarConfig, MODALIDADES_PADRAO, num, type ConfigRevisional, type Modalidade } from "../_dados";
+import { BOAS_VINDAS_PADRAO } from "../../../lib/revisional-posvenda";
 import { CAMPOS_MODELO, MODELO_PADRAO, modelosDoWorkspace, textoContratoRevisional, type ModeloContrato } from "../../../lib/revisional-contrato";
 
 const NOME_PADRAO = "Contrato de prestação de serviços";
@@ -10,7 +11,7 @@ const fmt = (v: any) => String(v ?? "").replace(".", ",");
 export default function ConfigRevisionalSection({ dados }: any) {
   const { wsId, cfg, carregar } = dados;
   const [mods, setMods] = useState<(Modalidade & { taxaTxt: string })[]>([]);
-  const [geral, setGeral] = useState({ fator: "", entrada: "", exito: "", parcelas: "", dobro: false, comissao: "", pagamento: "" });
+  const [geral, setGeral] = useState({ fator: "", entrada: "", exito: "", parcelas: "", dobro: false, comissao: "", pagamento: "", boasVindas: "", premio: "", avaliacao: "" });
   const [aviso, setAviso] = useState("");
   const [salvando, setSalvando] = useState(false);
   // vários modelos nomeados; o vendedor escolhe qual usar no "Gerar contrato"
@@ -24,7 +25,7 @@ export default function ConfigRevisionalSection({ dados }: any) {
 
   useEffect(() => {
     setMods(cfg.modalidades.map((m: Modalidade) => ({ ...m, taxaTxt: fmt(m.taxaMedia) })));
-    setGeral({ fator: fmt(cfg.fator_abusividade), entrada: fmt(cfg.honorarios_entrada), exito: fmt(cfg.honorarios_exito), parcelas: String(cfg.honorarios_parcelas), dobro: !!cfg.repeticao_dobro, comissao: fmt(cfg.comissao_pct || 0), pagamento: cfg.dados_pagamento || "" });
+    setGeral({ fator: fmt(cfg.fator_abusividade), entrada: fmt(cfg.honorarios_entrada), exito: fmt(cfg.honorarios_exito), parcelas: String(cfg.honorarios_parcelas), dobro: !!cfg.repeticao_dobro, comissao: fmt(cfg.comissao_pct || 0), pagamento: cfg.dados_pagamento || "", boasVindas: cfg.msg_boas_vindas || "", premio: cfg.premio_indicacao || "", avaliacao: cfg.link_avaliacao || "" });
     setModelos(modelosDoWorkspace(cfg));
     setAtivo(0);
   }, [cfg]);
@@ -37,6 +38,9 @@ export default function ConfigRevisionalSection({ dados }: any) {
       ...cfg,
       comissao_pct: Math.max(0, num(geral.comissao)),
       dados_pagamento: String(geral.pagamento || "").trim().slice(0, 400),
+      msg_boas_vindas: String(geral.boasVindas || "").trim() === BOAS_VINDAS_PADRAO.trim() ? "" : String(geral.boasVindas || "").trim().slice(0, 2000),
+      premio_indicacao: String(geral.premio || "").trim().slice(0, 200),
+      link_avaliacao: /^https?:\/\//i.test(String(geral.avaliacao || "").trim()) ? String(geral.avaliacao).trim().slice(0, 400) : "",
       modalidades: mods.filter((m) => m.label.trim()).map(({ taxaTxt, ...m }) => ({ ...m, label: m.label.trim(), taxaMedia: num(taxaTxt) })),
       fator_abusividade: num(geral.fator) || 1.5,
       honorarios_entrada: num(geral.entrada),
@@ -84,6 +88,19 @@ export default function ConfigRevisionalSection({ dados }: any) {
           <Field label="Comissão do vendedor (% dos honorários)" flex="1 1 200px"><input style={inputSm} inputMode="decimal" value={geral.comissao} onChange={(e) => setGeral({ ...geral, comissao: e.target.value })} placeholder="0" /></Field>
           <Field label="Dados para pagamento dos honorários (vai na cobrança)" flex="2 1 320px"><input style={inputSm} value={geral.pagamento} onChange={(e) => setGeral({ ...geral, pagamento: e.target.value })} placeholder="Ex.: PIX CNPJ 12.345.678/0001-90 — Aprove Consultoria" /></Field>
         </Row>
+      </Card>
+
+      <Card titulo="Pós-venda (mensagens prontas depois da assinatura)">
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ fontSize: 13, color: "#64748B" }}>Aparecem como botões na conversa e na pasta da venda quando o contrato é assinado. O vendedor revisa antes de enviar — nada vai sozinho.</div>
+          <Field label="Boas-vindas (use {nome}, {vendedor} e {empresa})">
+            <textarea style={{ ...inputSm, width: "100%", boxSizing: "border-box", minHeight: 150, fontFamily: "inherit", lineHeight: 1.5, resize: "vertical" }} value={geral.boasVindas || BOAS_VINDAS_PADRAO} onChange={(e) => setGeral({ ...geral, boasVindas: e.target.value })} />
+          </Field>
+          <Row>
+            <Field label="Prêmio por indicação (opcional)" flex="1 1 260px"><input style={inputSm} value={geral.premio} onChange={(e) => setGeral({ ...geral, premio: e.target.value })} placeholder="Ex.: R$ 100 no PIX para cada indicação que fechar" /></Field>
+            <Field label="Link de avaliação no Google (opcional)" flex="1 1 260px"><input style={inputSm} value={geral.avaliacao} onChange={(e) => setGeral({ ...geral, avaliacao: e.target.value })} placeholder="https://g.page/r/…/review" /></Field>
+          </Row>
+        </div>
       </Card>
 
       <Banner tipo="info">As taxas abaixo são referências iniciais. Atualize com a taxa média do Banco Central (Sistema Gerenciador de Séries) para a modalidade e o mês de cada contrato. No contrato você também pode informar a taxa média específica.</Banner>

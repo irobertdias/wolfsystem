@@ -1,6 +1,8 @@
 "use client";
 import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { extrairDadosConversa, camposFaltando, mensagemPedirFaltantes, codificarPre, ROTULOS, type CampoRev } from "../../lib/revisional-extrair";
+import { calcularVeiculo, normalizarVeiculo } from "../../lib/revisional";
+import { msgAvaliacao, msgBoasVindas, msgIndicacao } from "../../lib/revisional-posvenda";
 import { dataUltimaMensagem, ordenarAtendimentos, capturarPosicaoLista, restaurarPosicaoLista, type PosicaoLista, type OrdemAtendimentos } from "../../lib/ordenacao-atendimentos";
 import { criarIndiceUltimasMensagens } from "../../lib/ultima-mensagem-atendimentos";
 import { deveNotificarAtendimento } from "../../lib/notificacoes-atendimento";
@@ -427,9 +429,23 @@ export function ChatSection() {
     const d = extrairDadosConversa(historico, { nome: atendimentoAtivo.nome, numero: atendimentoAtivo.numero });
     return { d, faltando: camposFaltando(d) };
   }, [historico, atendimentoAtivo, wsId]);
-  useEffect(() => { setShowDadosRev(false); }, [atendimentoAtivo?.numero]);
+  useEffect(() => { setShowDadosRev(false); setCalcRev(null); }, [atendimentoAtivo?.numero]);
+  // Calculadora rápida: simula a revisão com a taxa média do Banco Central sem sair do chat.
+  const [calcRev, setCalcRev] = useState<null | { carregando?: boolean; erro?: string; r?: any; ref?: string; parcela?: number }>(null);
+  const simularRev = async (d: any) => {
+    setCalcRev({ carregando: true });
+    try {
+      const tipo = d.tipo === "emprestimo" ? "emprestimo" : "veiculo";
+      const q = `tipo=${tipo}${tipo === "emprestimo" ? `&modalidade=${d.modalidade_emprestimo || "pessoal"}` : ""}${d.data_contrato ? `&mes=${d.data_contrato}` : ""}`;
+      const tx = await (await fetch(`/api/revisional/taxa-media?${q}`)).json();
+      if (!tx.success) throw new Error(tx.error || "Não consegui a taxa do Banco Central");
+      const dados = normalizarVeiculo({ valor_financiado: d.valor_financiado, parcela_atual: d.parcela_atual, prazo: d.prazo, pagas: d.pagas || 0, atrasadas: d.atrasadas || 0, metodo: "bacen", taxa_media_mensal: tx.taxa_mensal, taxa_media_ref: tx.referencia, data_contrato: d.data_contrato });
+      setCalcRev({ r: calcularVeiculo(dados), ref: tx.referencia, parcela: d.parcela_atual });
+    } catch (e: any) { setCalcRev({ erro: e.message }); }
+  };
   // Revisional: propostas deste cliente (abriu? aceitou? venceu?) na faixa do topo da conversa.
   const [propsRev, setPropsRev] = useState<any[]>([]);
+  const [posVendaRev, setPosVendaRev] = useState<any>(null);
   const [acaoRev, setAcaoRev] = useState("");
   const temRev = !!dadosRev;
   const numeroRev = atendimentoAtivo?.numero || "";
@@ -438,13 +454,13 @@ export function ChatSection() {
       const { data: { session } } = await supabase.auth.getSession();
       const r = await fetch(`/api/revisional/propostas/conversa?workspace=${encodeURIComponent(wsId)}&numero=${encodeURIComponent(numero)}`, { cache: "no-store", headers: session ? { Authorization: `Bearer ${session.access_token}` } : {} });
       const j = await r.json().catch(() => ({}));
-      if (numero === numeroAtivoRevRef.current) setPropsRev(j.propostas || []);
+      if (numero === numeroAtivoRevRef.current) { setPropsRev(j.propostas || []); setPosVendaRev(j.posvenda || null); }
     } catch {}
   };
   const numeroAtivoRevRef = useRef("");
   useEffect(() => {
     numeroAtivoRevRef.current = numeroRev;
-    setPropsRev([]);
+    setPropsRev([]); setPosVendaRev(null);
     if (!temRev || !numeroRev) return;
     void carregarPropsRev(numeroRev);
     const t = setInterval(() => { void carregarPropsRev(numeroRev); }, 30_000);
@@ -462,6 +478,48 @@ export function ChatSection() {
       await carregarPropsRev(numeroRev);
     } catch (e: any) { alert(e.message); }
     finally { setAcaoRev(""); }
+  };
+  // Retorno agendado ("me chama sexta"): o push avisa o vendedor no horário marcado.
+  const [retornos, setRetornos] = useState<any[]>([]);
+  const [showRetorno, setShowRetorno] = useState(false);
+  const [formRetorno, setFormRetorno] = useState({ dia: "", hora: "10:00", nota: "" });
+  const [salvandoRetorno, setSalvandoRetorno] = useState(false);
+  const chamarRetornos = async (metodo: "GET" | "POST" | "DELETE", extra = "", corpo?: any) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    const r = await fetch(`/api/retornos?workspaceId=${encodeURIComponent(wsId)}${extra}`, { method: metodo, cache: "no-store", headers: { "Content-Type": "application/json", ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}) }, body: corpo ? JSON.stringify({ workspaceId: wsId, ...corpo }) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.erro || "Não foi possível falar com o servidor");
+    return j;
+  };
+  const carregarRetornos = async () => { try { setRetornos((await chamarRetornos("GET")).itens || []); } catch {} };
+  useEffect(() => { if (temRev && wsId) void carregarRetornos(); }, [temRev, wsId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setShowRetorno(false); }, [numeroRev]);
+  const fim8 = (n: unknown) => String(n || "").replace(/\D/g, "").slice(-8);
+  const retornoDaConversa = numeroRev ? retornos.find((r) => fim8(r.numero) === fim8(numeroRev) && Date.parse(r.quando) > Date.now() - 86400000) : undefined;
+  const quandoRetorno = (iso: string) => {
+    const d = new Date(iso), hoje = new Date(), amanha = new Date(Date.now() + 86400000);
+    const hora = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === hoje.toDateString()) return `hoje ${hora}`;
+    if (d.toDateString() === amanha.toDateString()) return `amanhã ${hora}`;
+    return `${d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" }).replace(".", "")} ${hora}`;
+  };
+  const atalhoRetorno = (dias: number, hora = "10:00") => {
+    const d = new Date(Date.now() + dias * 86400000);
+    setFormRetorno((f) => ({ ...f, dia: new Intl.DateTimeFormat("en-CA").format(d), hora }));
+  };
+  const proximaSexta = () => { const d = new Date(); const n = (5 - d.getDay() + 7) % 7 || 7; atalhoRetorno(n); };
+  const salvarRetorno = async () => {
+    if (!formRetorno.dia || !formRetorno.hora) { alert("Escolha o dia e a hora."); return; }
+    setSalvandoRetorno(true);
+    try {
+      await chamarRetornos("POST", "", { numero: numeroRev, nome: atendimentoAtivo?.nome || "", quando: new Date(`${formRetorno.dia}T${formRetorno.hora}:00`).toISOString(), nota: formRetorno.nota });
+      await carregarRetornos();
+      setShowRetorno(false);
+    } catch (e: any) { alert(e.message); }
+    finally { setSalvandoRetorno(false); }
+  };
+  const apagarRetorno = async (id: string) => {
+    try { await chamarRetornos("DELETE", `&id=${encodeURIComponent(id)}`); await carregarRetornos(); } catch (e: any) { alert(e.message); }
   };
   const sincronizadorHistoricoRef = useRef<{ workspace: string; numero: string; canal?: number; atualizar: () => Promise<void> } | null>(null);
   const [enviandoMsg, setEnviandoMsg] = useState(false);
@@ -3361,6 +3419,13 @@ export function ChatSection() {
                         {dadosRev.faltando.length > 0 && <span style={{ background: "#FEF3C7", color: "#92400E", borderRadius: 99, fontSize: 11, fontWeight: 800, padding: "1px 7px" }}>{dadosRev.faltando.length}</span>}
                       </button>
                     )}
+                    {dadosRev && (
+                      <button onClick={() => { setShowRetorno(!showRetorno); setShowDadosRev(false); setShowTransferir(false); if (!showRetorno) { setFormRetorno({ dia: "", hora: "10:00", nota: "" }); atalhoRetorno(1); } }}
+                        title={retornoDaConversa ? `Retorno marcado: ${quandoRetorno(retornoDaConversa.quando)}${retornoDaConversa.nota ? ` — ${retornoDaConversa.nota}` : ""}` : "Agendar retorno: você recebe um aviso no horário para chamar o cliente"}
+                        style={{ background: retornoDaConversa ? "#FEF3C7" : "#F3F6F5", border: "none", color: retornoDaConversa ? "#92400E" : "#334155", cursor: "pointer", fontSize: 12.5, fontWeight: 800, height: 40, padding: "0 12px", borderRadius: 11, display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+                        ⏰{!isMobile && (retornoDaConversa ? quandoRetorno(retornoDaConversa.quando) : "Retorno")}
+                      </button>
+                    )}
                     {!dadosRev && !isMobile && (permissoes.vendas_proprio || permissoes.vendas_equipe) && atendimentoAtivo.atendente !== "BOT" && atendimentoAtivo.status !== "pendente" && (
                       <button onClick={() => window.open(`/crm/proposta?nome=${encodeURIComponent(atendimentoAtivo.nome)}&numero=${encodeURIComponent(numeroSanitizado(atendimentoAtivo.numero))}`, "_blank")}
                         title="Finalizar venda — abre a tela de proposta em nova aba"
@@ -3416,6 +3481,48 @@ export function ChatSection() {
                     </div>
                   </>
                 )}
+                {showRetorno && (
+                  <>
+                    <div onClick={() => setShowRetorno(false)} style={{ position: "fixed", inset: 0, zIndex: 109 }} />
+                    <div style={{ position: "absolute", top: 48, right: 0, background: "#FFFFFF", borderRadius: 14, padding: 14, zIndex: 110, width: 300, maxHeight: 480, overflowY: "auto", boxShadow: "0 2px 4px rgba(16,24,40,.06), 0 20px 40px -12px rgba(16,24,40,.28)" }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 800, color: "#0F172A" }}>Agendar retorno</div>
+                      <p style={{ margin: "2px 0 10px", fontSize: 11.5, color: "#64748B" }}>No horário você recebe um aviso para chamar {String(atendimentoAtivo?.nome || "o cliente").split(" ")[0]}.</p>
+                      {retornoDaConversa && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#FFFBEB", borderRadius: 10, padding: "8px 10px", marginBottom: 10, fontSize: 12, color: "#92400E" }}>
+                          <span style={{ flex: 1 }}>Marcado: <b>{quandoRetorno(retornoDaConversa.quando)}</b>{retornoDaConversa.nota ? ` · ${retornoDaConversa.nota}` : ""}</span>
+                          <button onClick={() => apagarRetorno(retornoDaConversa.id)} style={{ border: 0, background: "none", color: "#B45309", cursor: "pointer", fontSize: 12, fontWeight: 800 }}>Tirar</button>
+                        </div>
+                      )}
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                        {[["Amanhã", () => atalhoRetorno(1)], ["Em 2 dias", () => atalhoRetorno(2)], ["Sexta", proximaSexta], ["Semana que vem", () => atalhoRetorno(7)]].map(([r, f]: any) => (
+                          <button key={r} onClick={f} style={{ border: 0, background: "#F3F6F5", color: "#334155", borderRadius: 99, padding: "5px 10px", fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}>{r}</button>
+                        ))}
+                      </div>
+                      <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+                        <input type="date" value={formRetorno.dia} onChange={(e) => setFormRetorno({ ...formRetorno, dia: e.target.value })} style={{ flex: 1, height: 36, borderRadius: 9, border: "1px solid #E2E8F0", padding: "0 8px", fontSize: 13 }} />
+                        <input type="time" value={formRetorno.hora} onChange={(e) => setFormRetorno({ ...formRetorno, hora: e.target.value })} style={{ width: 92, height: 36, borderRadius: 9, border: "1px solid #E2E8F0", padding: "0 8px", fontSize: 13 }} />
+                      </div>
+                      <input value={formRetorno.nota} onChange={(e) => setFormRetorno({ ...formRetorno, nota: e.target.value })} maxLength={300} placeholder="Anotação (ex.: vai ver com a esposa)"
+                        style={{ width: "100%", boxSizing: "border-box", height: 36, borderRadius: 9, border: "1px solid #E2E8F0", padding: "0 10px", fontSize: 13, marginBottom: 10 }} />
+                      <button onClick={salvarRetorno} disabled={salvandoRetorno}
+                        style={{ width: "100%", background: "linear-gradient(140deg, var(--w-500), var(--w-600))", border: "none", color: "#FFFFFF", cursor: "pointer", fontSize: 13, fontWeight: 800, height: 38, borderRadius: 10, opacity: salvandoRetorno ? 0.6 : 1 }}>
+                        {salvandoRetorno ? "Salvando…" : retornoDaConversa ? "Remarcar" : "Agendar"}
+                      </button>
+                      {retornos.filter((r) => Date.parse(r.quando) > Date.now() - 3600000 && r.id !== retornoDaConversa?.id).length > 0 && (
+                        <div style={{ marginTop: 12 }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, color: "#94A3B8", letterSpacing: 0.4, marginBottom: 4 }}>SEUS PRÓXIMOS RETORNOS</div>
+                          {retornos.filter((r) => Date.parse(r.quando) > Date.now() - 3600000 && r.id !== retornoDaConversa?.id).slice(0, 8).map((r) => (
+                            <button key={r.id} onClick={() => { setShowRetorno(false); window.open(`/chatbot?numero=${encodeURIComponent(r.numero)}`, "_self"); }}
+                              style={{ display: "flex", width: "100%", gap: 8, border: 0, borderTop: "1px solid #F1F5F4", background: "none", padding: "6px 0", cursor: "pointer", textAlign: "left", fontSize: 12 }}>
+                              <b style={{ color: "#0F172A", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.nome || r.numero}</b>
+                              <span style={{ color: "#64748B", whiteSpace: "nowrap" }}>{quandoRetorno(r.quando)}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
                 {showDadosRev && dadosRev && (() => {
                   const { d, faltando } = dadosRev;
                   const campos: CampoRev[] = ["tipo", "nome", "documento", "banco", "valor_financiado", "parcela_atual", "prazo", "pagas", "atrasadas", ...(d.tipo === "veiculo" ? ["modelo", "ano"] as CampoRev[] : []), "data_contrato"];
@@ -3460,6 +3567,47 @@ export function ChatSection() {
                               Pedir o que falta ao cliente
                             </button>
                           )}
+                          {d.tipo !== "imovel" && Number(d.valor_financiado) > 0 && Number(d.parcela_atual) > 0 && Number(d.prazo) > 0 && !calcRev && (
+                            <button onClick={() => simularRev(d)} title="Calcula na hora, com a taxa média do Banco Central, quanto o cliente pode economizar"
+                              style={{ background: "#F3F6F5", border: "none", color: "#334155", cursor: "pointer", fontSize: 12.5, fontWeight: 700, height: 36, borderRadius: 10 }}>
+                              🧮 Simular economia agora
+                            </button>
+                          )}
+                          {calcRev?.carregando && <div style={{ fontSize: 12, color: "#64748B", textAlign: "center", padding: 8 }}>Calculando…</div>}
+                          {calcRev?.erro && <div style={{ fontSize: 12, color: "#B91C1C", background: "#FEF2F2", borderRadius: 10, padding: "8px 10px" }}>{calcRev.erro}</div>}
+                          {calcRev?.r && (() => {
+                            const r = calcRev.r;
+                            const R = (n: number) => Number(n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+                            const pct = (n: number | null) => n == null ? "—" : `${n.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% a.m.`;
+                            const linhas: [string, string][] = [
+                              ["Taxa do contrato", pct(r.taxa_contratada)],
+                              [`Média do Banco Central${calcRev.ref ? ` (${calcRev.ref})` : ""}`, pct(r.taxa_media_mensal)],
+                              ...(r.vezes_media ? [["Acima da média", `${Number(r.vezes_media).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}x`] as [string, string]] : []),
+                              ["Parcela hoje", R(calcRev.parcela || 0)],
+                              ["Parcela revisada", R(r.parcela_corrigida)],
+                              ["Economia total", R(r.economia_total)],
+                            ];
+                            const nome = String(d.nome || "").trim().split(/\s+/)[0];
+                            const texto = r.economia_total > 0
+                              ? `${nome ? `${nome}, ` : ""}fiz uma simulação rápida do seu contrato 👇\n\n• Taxa que o banco está cobrando: *${pct(r.taxa_contratada)}*\n• Média do Banco Central: *${pct(r.taxa_media_mensal)}*\n• Sua parcela hoje: *${R(calcRev.parcela || 0)}*\n• Parcela revisada: *${R(r.parcela_corrigida)}*\n• Economia estimada: *${R(r.economia_total)}*\n\nÉ uma estimativa. Posso te mandar a proposta completa?`
+                              : `${nome ? `${nome}, ` : ""}fiz uma simulação rápida e a taxa do seu contrato está perto da média do Banco Central. Posso olhar com mais calma se você me mandar o contrato?`;
+                            return (
+                              <div style={{ background: r.economia_total > 0 ? "var(--w-50)" : "#F8FAFC", borderRadius: 12, padding: 10 }}>
+                                {linhas.map(([k, v]) => (
+                                  <div key={k} style={{ display: "flex", fontSize: 12, padding: "3px 0" }}>
+                                    <span style={{ color: "#64748B" }}>{k}</span>
+                                    <b style={{ marginLeft: "auto", color: k === "Economia total" ? "var(--w-700)" : "#0F172A" }}>{v}</b>
+                                  </div>
+                                ))}
+                                <p style={{ margin: "6px 0 8px", fontSize: 10.5, color: "#94A3B8" }}>Estimativa rápida. A proposta oficial confere tudo.</p>
+                                <div style={{ display: "flex", gap: 6 }}>
+                                  <button onClick={() => { setMensagem(texto); setShowDadosRev(false); }} title="Coloca o resultado no campo de mensagem (você revisa e envia)"
+                                    style={{ flex: 1, background: "var(--w-600)", border: "none", color: "#FFFFFF", cursor: "pointer", fontSize: 12, fontWeight: 800, height: 32, borderRadius: 9 }}>Mandar resultado</button>
+                                  <button onClick={() => setCalcRev(null)} style={{ background: "#FFFFFF", border: "none", color: "#64748B", cursor: "pointer", fontSize: 12, fontWeight: 700, height: 32, borderRadius: 9, padding: "0 10px" }}>Fechar</button>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     </>
@@ -3500,7 +3648,27 @@ export function ChatSection() {
               </div>
             </div>
 
-            {temRev && propsRev[0] && (() => {
+            {temRev && posVendaRev && (() => {
+              const pv = posVendaRev;
+              const dias = Math.floor((Date.now() - Date.parse(pv.assinado_em)) / 86400000);
+              const vendedorNome = String(usuariosWs.find((u) => u.email?.toLowerCase() === user?.email?.toLowerCase())?.nome || "");
+              const b = (rotulo: string, texto: string, dica: string) => (
+                <button onClick={() => setMensagem(texto)} title={dica}
+                  style={{ border: "none", cursor: "pointer", fontSize: 12, fontWeight: 800, height: 30, padding: "0 12px", borderRadius: 9, whiteSpace: "nowrap", background: "#FFFFFF", color: "#047857", boxShadow: "inset 0 0 0 1px #A7F3D0" }}>{rotulo}</button>
+              );
+              return (
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: isMobile ? "8px 10px" : "8px 16px", background: "#ECFDF5", borderBottom: "1px solid #A7F3D0", color: "#047857", fontSize: 12.5, flexShrink: 0 }}>
+                  <span style={{ fontSize: 14 }}>✍️</span>
+                  <span style={{ flex: "1 1 220px", minWidth: 0 }}><b>Contrato assinado</b> {dias <= 0 ? "hoje" : dias === 1 ? "ontem" : `há ${dias} dias`} · pós-venda</span>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {b("👋 Boas-vindas", msgBoasVindas(pv.cfg, pv.cliente, vendedorNome, pv.empresa), "Próximos passos para o cliente se sentir seguro (você revisa e envia)")}
+                    {b("🎁 Pedir indicação", msgIndicacao(pv.cfg, pv.cliente, pv.whatsapp), "Link para o cliente indicar amigos; a conversa do indicado chega marcada como Indicação")}
+                    {b("⭐ Pedir avaliação", msgAvaliacao(pv.cfg, pv.cliente), "Nota de 0 a 10 e link de avaliação no Google")}
+                  </div>
+                </div>
+              );
+            })()}
+            {temRev && !posVendaRev && propsRev[0] && (() => {
               const p = propsRev[0];
               const ha = (iso?: string | null) => {
                 if (!iso) return "";

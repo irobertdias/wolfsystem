@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { autenticarWorkspace, respostaErroAcesso, supabaseServer } from "../../../_auth";
-import { SEM_CACHE, atendeTelefone, exigirRevisional, linkPublico, statusEfetivo } from "../../_shared";
+import { SEM_CACHE, atendeTelefone, exigirRevisional, lerConfigCrm, linkPublico, statusEfetivo } from "../../_shared";
 
 // GET ?workspace=&numero= — propostas do cliente desta conversa do WhatsApp
 // (status, se abriu, se aceitou, validade), para mostrar dentro do chat.
@@ -36,7 +36,26 @@ export async function GET(request: NextRequest) {
         contrato_gerado: !!(x.dados as any)?.contrato_gerado,
         pode_mexer: atendendo || x.consultor_email === acesso.email,
       }));
-    return NextResponse.json({ success: true, propostas }, { headers: SEM_CACHE });
+    // Contrato assinado com este número → pós-venda (boas-vindas, indicação, avaliação).
+    let posvenda: any = null;
+    if (atendendo || propostas.some((x) => x.pode_mexer)) {
+      const { data: ass } = await supabaseServer.from("assinatura_wolf_sessoes").select("id,concluida_em,nome_signatario,numero")
+        .eq("workspace_id", acesso.workspaceId).eq("status", "concluida").like("numero", `%${fim}`).order("concluida_em", { ascending: false }).limit(5);
+      const s = (ass || []).find((x) => semPais(x.numero).slice(0, 2) === ddd);
+      if (s) {
+        const [cfg, rc] = await Promise.all([
+          lerConfigCrm(acesso.workspaceId).catch(() => ({} as any)),
+          supabaseServer.from("revisional_config").select("empresa_nome,whatsapp_contato").eq("workspace_id", acesso.workspaceId).maybeSingle(),
+        ]);
+        const c = (cfg || {}) as any;
+        posvenda = {
+          assinado_em: s.concluida_em, cliente: s.nome_signatario || propostas[0]?.cliente_nome || "",
+          empresa: (rc.data as any)?.empresa_nome || "", whatsapp: (rc.data as any)?.whatsapp_contato || "",
+          cfg: { msg_boas_vindas: c.msg_boas_vindas || "", premio_indicacao: c.premio_indicacao || "", link_avaliacao: c.link_avaliacao || "" },
+        };
+      }
+    }
+    return NextResponse.json({ success: true, propostas, posvenda }, { headers: SEM_CACHE });
   } catch (error) {
     const { status, message } = respostaErroAcesso(error);
     return NextResponse.json({ success: false, error: message }, { status });

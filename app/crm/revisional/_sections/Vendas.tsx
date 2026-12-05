@@ -4,6 +4,7 @@ import { supabase } from "../../../lib/supabase";
 import { Page, PageHeader, Stats, Stat, Table, Vazio, Btn, Modal, Field, Row, Pill, Banner, Card, inputSm, tdStyle, C } from "../../financeiro/_sections/_ui";
 import { ETAPAS, etapa, brl, dataBR } from "../_dados";
 import { certificadoHtml } from "../../../lib/revisional-certificado";
+import { msgAvaliacao, msgBoasVindas, msgIndicacao } from "../../../lib/revisional-posvenda";
 
 // ═══════════════════════════════════════════════════════════════════════
 // Vendas do revisional — "pasta da venda": tudo de cada cliente que fechou
@@ -341,6 +342,23 @@ function PastaVenda({ ws, id, foto, cfg, time, gestor, onClose, onMudou, ir }: {
 
       {editando && <FormVenda ws={ws} cfg={cfg} time={time} gestor={gestor} id={id} pasta={p} onClose={() => setEditando(false)} onSalvo={() => { setEditando(false); void abrir(); onMudou(); }} />}
       {aba === "resumo" && <>
+        {p.contratos.some((x: any) => x.status === "concluida") && cli.telefone && (() => {
+          // Pós-venda: abre o WhatsApp com o texto pronto (o vendedor revisa e envia).
+          const fone = String(cli.telefone).replace(/\D/g, ""), num = fone.startsWith("55") ? fone : "55" + fone;
+          const abrirWa = (texto: string, nota: string) => {
+            window.open(`https://wa.me/${num}?text=${encodeURIComponent(texto)}`, "_blank");
+            void api(`/api/revisional/vendas/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: ws, acao: "registrar", texto: nota }) }).catch(() => {});
+          };
+          const vend = time.find((u) => u.email.toLowerCase() === String(cli.vendedor || "").toLowerCase())?.nome || cli.vendedor;
+          return (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", background: "#ECFDF5", borderRadius: 14, padding: "10px 14px", color: "#047857", fontSize: 13 }}>
+              <span style={{ flex: "1 1 200px", fontWeight: 700 }}>✍️ Contrato assinado — pós-venda</span>
+              <Btn variante="ghost" onClick={() => abrirWa(msgBoasVindas(cfg || {}, cli.nome, vend, ""), "mandou as boas-vindas")}>👋 Boas-vindas</Btn>
+              <Btn variante="ghost" onClick={() => abrirWa(msgIndicacao(cfg || {}, cli.nome), "pediu indicação")}>🎁 Pedir indicação</Btn>
+              <Btn variante="ghost" onClick={() => abrirWa(msgAvaliacao(cfg || {}, cli.nome), "pediu avaliação")}>⭐ Pedir avaliação</Btn>
+            </div>
+          );
+        })()}
         <Card titulo={faltam.length ? `Falta ${faltam.length} para ficar pronta` : "Pronta para o departamento ✅"} pad={16}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>{p.checklist.map((c: any) => <span key={c.chave} style={{ padding: "6px 10px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: c.ok ? "#ECFDF5" : "#FEF2F2", color: c.ok ? "#047857" : "#B91C1C" }}>{c.ok ? "✓" : "✗"} {c.label}</span>)}</div>
         </Card>
