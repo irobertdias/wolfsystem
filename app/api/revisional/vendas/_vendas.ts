@@ -144,12 +144,14 @@ export async function pastaVenda(acesso: AcessoWolf, id: number) {
   if (error) throw erro("Não foi possível consultar a venda.", 502);
   if (!c || !doVendedor(acesso, lista, (c as any).vendedor)) throw erro("Venda não encontrada.", 404);
   const cli = c as any;
+  const anexosReq = supabaseServer.storage.from("documentos-clientes").list(`${ws}/vendas/${id}`, { limit: 100, sortBy: { column: "created_at", order: "desc" } });
   const [revs, sessoes, docs] = await Promise.all([
     supabaseServer.from("revisional_propostas").select(COL_REV).eq("workspace_id", ws).eq("dados->>crm_proposta_id", String(id)).order("created_at", { ascending: false }).limit(10),
     supabaseServer.from("assinatura_wolf_sessoes").select(COL_SESSAO).eq("workspace_id", ws).eq("proposta_id", id).neq("status", "excluida").order("created_at", { ascending: false }).limit(10),
     documentosWhatsApp(ws, cli.telefone1),
   ]);
   const listaRev = (revs.data as any[]) || [], listaSes = (sessoes.data as any[]) || [];
+  const anexos = (((await anexosReq).data as any[]) || []).filter((f) => f.name && !f.name.startsWith(".")).map((f) => ({ nome: f.name as string, em: f.created_at as string, tipo: String(f.metadata?.mimetype || ""), tamanho: Number(f.metadata?.size || 0) }));
   // Conversa do cliente no WhatsApp (para abrir o chat e avisar o cliente das etapas).
   let conversa: { id: number; numero: string; canal_id: number | null; atendente: string | null } | null = null;
   const kc = chaveFone(cli.telefone1);
@@ -192,9 +194,9 @@ export async function pastaVenda(acesso: AcessoWolf, id: number) {
       contrato_dados: cli.dados_customizados?.contrato_dados || null,
     },
     revisional: d, proposta: rev, propostas: listaRev.map((r) => ({ id: r.id, numero: r.numero, status: r.status, created_at: r.created_at })),
-    contratos, documentos: docs, pre_venda: preVenda, conversa,
+    contratos, documentos: docs, anexos, pre_venda: preVenda, conversa,
     situacao: situacao(cli, rev, listaSes),
-    checklist: checklist(cli, rev, listaSes, docs.length, preVenda ? preVenda.pendentes.length : null),
+    checklist: checklist(cli, rev, listaSes, docs.length + anexos.length, preVenda ? preVenda.pendentes.length : null),
     pode_gerir: gestor(acesso),
   };
 }

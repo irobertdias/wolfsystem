@@ -54,6 +54,11 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
       if (arq) add(nome, arq); else faltou.push(nome);
     }
 
+    for (const a of p.anexos || []) {
+      const { data } = await supabaseServer.storage.from("documentos-clientes").download(`${acesso.workspaceId}/vendas/${id}/${a.nome}`);
+      if (data) add(`documentos-anexados/${seguro(a.nome)}`, Buffer.from(await data.arrayBuffer())); else faltou.push(`documentos-anexados/${a.nome}`);
+    }
+
     if (p.pre_venda && p.proposta) {
       const { data: cli } = await supabaseServer.from("proposta").select("*").eq("workspace_id", acesso.workspaceId).eq("id", id).maybeSingle();
       try { const { cells } = montarCelulas(cli as ClientePericia, p.proposta as RevisionalPericia, p.cliente.vendedor); add("pre-venda.xlsx", await gerarExcel(cells)); }

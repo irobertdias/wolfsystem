@@ -10,6 +10,11 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
     const acesso = await acessoVendas(request);
     const id = Number((await ctx.params).id);
     if (!id) return NextResponse.json({ error: "Venda inválida" }, { status: 400, headers: SEM_CACHE });
+    // Consulta leve (sem registrar acesso): a venda já tem contrato assinado?
+    if (request.nextUrl.searchParams.get("leve") === "1") {
+      const { count } = await supabaseServer.from("assinatura_wolf_sessoes").select("id", { count: "exact", head: true }).eq("workspace_id", acesso.workspaceId).eq("proposta_id", id).eq("status", "concluida");
+      return NextResponse.json({ assinada: (count || 0) > 0 }, { headers: SEM_CACHE });
+    }
     return NextResponse.json(await pastaVenda(acesso, id), { headers: SEM_CACHE });
   } catch (e) {
     const { status, message } = respostaErroAcesso(e);

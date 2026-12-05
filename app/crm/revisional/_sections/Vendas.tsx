@@ -112,6 +112,17 @@ function PastaVenda({ ws, id, onClose, onMudou, ir }: { ws: string; id: number; 
   const [novaEtapa, setNovaEtapa] = useState("");
   const [avisar, setAvisar] = useState(true);
   const [textoAviso, setTextoAviso] = useState("");
+  const [tipoAnexo, setTipoAnexo] = useState("RG ou CNH");
+
+  const anexar = async (f: File) => {
+    setOcupado("anexo");
+    try {
+      const fd = new FormData(); fd.append("workspace", ws); fd.append("tipo", tipoAnexo); fd.append("arquivo", f);
+      await api(`/api/revisional/vendas/${id}/documento`, { method: "POST", body: fd });
+      await abrir(); onMudou();
+    } catch (e: any) { alert(e.message); }
+    finally { setOcupado(""); }
+  };
 
   const abrir = useCallback(async () => {
     try { const j = await (await api(`/api/revisional/vendas/${id}?workspace=${encodeURIComponent(ws)}`)).json(); setP(j); setErro(""); }
@@ -250,7 +261,29 @@ function PastaVenda({ ws, id, onClose, onMudou, ir }: { ws: string; id: number; 
         </Card>
       )))}
 
-      {aba === "documentos" && (p.documentos.length === 0 ? <Vazio icone="📎" titulo="O cliente ainda não mandou documentos no WhatsApp" sub="Fotos e PDFs que ele enviar na conversa aparecem aqui sozinhos." /> : (
+      {aba === "documentos" && <Card titulo="Documentos anexados pela equipe" pad={16} acao={
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          <select value={tipoAnexo} onChange={(ev) => setTipoAnexo(ev.target.value)} style={{ ...inputSm, width: 190 }}>{["RG ou CNH", "CPF", "Comprovante de endereço", "Contrato do banco", "Boleto ou carnê", "Comprovante de pagamento", "Outro"].map((t) => <option key={t}>{t}</option>)}</select>
+          <label style={{ background: "var(--w-600)", color: "#fff", borderRadius: 10, padding: "9px 14px", fontSize: 13, fontWeight: 800, cursor: ocupado ? "wait" : "pointer" }}>
+            {ocupado === "anexo" ? "Enviando…" : "📎 Anexar documento"}
+            <input type="file" accept="image/*,application/pdf" style={{ display: "none" }} disabled={!!ocupado} onChange={(ev) => { const f = ev.target.files?.[0]; ev.target.value = ""; if (f) void anexar(f); }} />
+          </label>
+        </div>}>
+        {!(p.anexos || []).length ? <div style={{ fontSize: 13, color: "#94A3B8" }}>Nenhum documento anexado. Use o botão para subir RG, comprovante, contrato do banco…</div> : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {p.anexos.map((a: any) => (
+              <div key={a.nome} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", background: "#F7FAF9", borderRadius: 10 }}>
+                <span style={{ fontSize: 18 }}>{/pdf/i.test(a.tipo) ? "📄" : "🖼️"}</span>
+                <span style={{ flex: 1, fontSize: 13, color: "#334155", overflowWrap: "anywhere" }}>{a.nome.replace(/^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}-/, "")}</span>
+                <span style={{ fontSize: 12, color: "#94A3B8" }}>{quando(a.em)}</span>
+                <Btn variante="ghost" onClick={() => verArquivo(`/api/revisional/vendas/${id}/documento?workspace=${encodeURIComponent(ws)}&arquivo=${encodeURIComponent(a.nome)}`)}>Abrir</Btn>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>}
+
+      {aba === "documentos" && (p.documentos.length === 0 ? <Vazio icone="💬" titulo="O cliente ainda não mandou documentos no WhatsApp" sub="Fotos e PDFs que ele enviar na conversa aparecem aqui sozinhos." /> : (
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           {p.documentos.map((d: any, i: number) => (
             <figure key={i} style={{ margin: 0, width: 150 }}>

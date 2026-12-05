@@ -89,8 +89,26 @@ export default function Contratos({ dados, ir, alvo }: any) {
     if (!form || !wsId) return;
     if (!form.nome.trim()) { setMsg("Informe o nome do cliente."); return; }
     setSalvando(true); setMsg("");
+    // Venda trancada: depois do contrato assinado, mudar dados do cliente/contrato exige motivo (fica no histórico).
+    let motivoAlteracao = "";
+    if (editando) {
+      const mudou = editando.nome !== form.nome.trim().toUpperCase() || (editando.cpf || "") !== form.cpf.trim() || (editando.operadora || "") !== form.operadora.trim()
+        || num(rev(editando).valor_financiado) !== num(form.valor_financiado) || num(rev(editando).parcela) !== num(form.parcela) || num(rev(editando).prazo) !== num(form.prazo);
+      if (mudou) {
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          const r = await fetch(`/api/revisional/vendas/${editando.id}?workspace=${encodeURIComponent(wsId)}&leve=1`, { headers: { Authorization: `Bearer ${session?.access_token || ""}` }, cache: "no-store" });
+          const j = r.ok ? await r.json() : {};
+          if (j.assinada) {
+            motivoAlteracao = (prompt("Este cliente já assinou o contrato. Por que os dados estão sendo alterados? (fica registrado)") || "").trim();
+            if (motivoAlteracao.length < 3) { setSalvando(false); setMsg("Alteração cancelada: informe o motivo para mudar uma venda já assinada."); return; }
+          }
+        } catch {}
+      }
+    }
     const base = editando ? rev(editando) : {};
     const d = dadosDoForm(form, base);
+    if (motivoAlteracao) d.historico = [...(d.historico || []), { em: new Date().toISOString(), nota: `Dados alterados depois da assinatura: ${motivoAlteracao}`, por: usuario }];
     if (!editando) d.historico = [{ em: new Date().toISOString(), etapa: form.status_venda, nota: "Contrato cadastrado", por: usuario }];
     else if ((editando.status_venda || "NOVO") !== form.status_venda) d.historico = [...(d.historico || []), { em: new Date().toISOString(), etapa: form.status_venda, nota: `Etapa: ${etapa(form.status_venda).label}`, por: usuario }];
     const campos: Partial<Contrato> = {
