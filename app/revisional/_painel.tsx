@@ -388,6 +388,31 @@ function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pr
 
   useEffect(() => { if (!consultor && usuarioNome) setConsultor(usuarioNome); }, [usuarioNome, consultor]);
 
+  // 5.1: lê o contrato do banco (foto/PDF) e preenche a simulação; o vendedor confere antes de gerar.
+  const [lendo, setLendo] = useState(false);
+  const [lido, setLido] = useState<{ ok: string[]; erro?: string } | null>(null);
+  async function lerContrato(arq?: File | null) {
+    if (!arq) return;
+    setLendo(true); setLido(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const fd = new FormData(); fd.append("arquivo", arq);
+      const r = await fetch("/api/revisional/ler-contrato", { method: "POST", body: fd, headers: session ? { Authorization: `Bearer ${session.access_token}` } : {} });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.success) throw new Error(j.error || "Não foi possível ler o contrato");
+      const d = j.dados || {};
+      const t: TipoRevisional = d.tipo || tipo;
+      setTipo(t);
+      setCliente((c) => ({ nome: c.nome || d.nome || "", documento: c.documento || (d.documento ? formatarDocumento(d.documento) : ""), telefone: c.telefone }));
+      const base = preParaForm({ ...d, tipo: t }, t);
+      if (t === "imovel") setImovel((s) => ({ ...s, ...base, ...(d.taxa_anual ? { taxa_anual: String(d.taxa_anual).replace(".", ",") } : {}), ...(d.sistema ? { modalidade: d.sistema } : {}) }));
+      else if (t === "veiculo") setVeiculoForm((s) => ({ ...s, ...base }));
+      else setEmprestimoForm((s) => ({ ...s, ...base }));
+      const nomes: [string, unknown][] = [["banco", d.banco], ["valor financiado", d.valor_financiado], ["parcela", d.parcela_atual], ["prazo", d.prazo], ["mês do contrato", d.data_contrato], ["cliente", d.nome], ["CPF", d.documento], ["taxa", t === "imovel" ? d.taxa_anual : undefined], ["veículo", t === "veiculo" ? d.modelo : undefined]];
+      setLido({ ok: nomes.filter(([, v]) => v).map(([n]) => n) });
+    } catch (e: any) { setLido({ ok: [], erro: e.message }); } finally { setLendo(false); }
+  }
+
   // Taxa média do Banco Central do mês do contrato (ou a última divulgada).
   const mesContrato = tipo === "imovel" ? String(imovel.data_contrato || "") : String(veiculo.data_contrato || "");
   // no empréstimo, a média depende da modalidade (pessoal, consignado INSS...)
@@ -490,7 +515,21 @@ function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pr
   return (
     <div className="grid items-start gap-[22px] lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
       <div className="flex flex-col gap-[18px]">
-        <div role="group" aria-label="Tipo de financiamento" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {!editar && (
+          <label className={`flex cursor-pointer flex-wrap items-center gap-3 rounded-2xl border border-dashed px-[18px] py-3.5 transition ${lendo ? "border-[var(--w-400)] bg-[var(--w-50)]" : "border-[#CBD5E1] bg-white hover:border-[var(--w-400)] hover:bg-[#F7FAF9]"}`}>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--w-50)] text-[var(--w-600)]"><Icone nome="documento" tamanho={19} /></span>
+            <span className="min-w-[200px] flex-1">
+              <span className="block text-[14px] font-extrabold">{lendo ? "Lendo o contrato…" : "Ler o contrato do banco"}</span>
+              <span className="block text-[12.5px] text-[#64748B]">
+                {lido?.erro ? <span className="text-[#B91C1C]">{lido.erro}</span>
+                  : lido ? (lido.ok.length ? <>Preenchido: {lido.ok.join(", ")}. <b>Confira os campos</b> antes de gerar.</> : "Não achei dados no documento. Tente outra foto.")
+                  : "Anexe a foto ou o PDF do contrato e a simulação se preenche sozinha."}
+              </span>
+            </span>
+            <span className="rounded-[10px] bg-[#F3F6F5] px-3 py-2 text-[12.5px] font-bold text-[#334155]">{lendo ? "Aguarde…" : "Escolher arquivo"}</span>
+            <input type="file" accept="image/*,application/pdf" className="hidden" disabled={lendo} onChange={(e) => { void lerContrato(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+        )}        <div role="group" aria-label="Tipo de financiamento" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {(["imovel", "veiculo", "emprestimo"] as const).map((t) => {
             const sel = tipo === t;
             return (
