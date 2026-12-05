@@ -31,6 +31,28 @@ export default function Honorarios({ dados, ir }: any) {
     .filter((l: any) => l.calc.valido && l.hon.exito > 0 && l.c.status_venda !== "PERDIDO")
     .sort((a: any, b: any) => b.hon.exito - a.hon.exito);
 
+  // Lembrete: o que vence nos próximos 3 dias e o que já atrasou (sem baixa).
+  const em3 = (() => { const d = new Date(); d.setDate(d.getDate() + 3); return d.toISOString().slice(0, 10); })();
+  const vencendo = parcelas.filter((p: any) => !p.pago_em && p.vencimento >= hoje() && p.vencimento <= em3);
+  const atrasadas = parcelas.filter(atrasada);
+
+  // Cobrança pelo WhatsApp: abre a conversa com a mensagem pronta e registra a data da cobrança na parcela.
+  const cobrar = async (p: any) => {
+    const c: Contrato = p.contrato, d = rev(c);
+    let tel = String(c.telefone1 || "").replace(/\D/g, "");
+    if (!tel) { alert("Este cliente não tem telefone cadastrado."); return; }
+    if (tel.length <= 11) tel = "55" + tel;
+    const primeiro = String(c.nome || "").trim().split(/\s+/)[0] || "";
+    const nome = primeiro ? primeiro.charAt(0).toUpperCase() + primeiro.slice(1).toLowerCase() : "";
+    const quando = atrasada(p) ? `que venceu em ${dataBR(p.vencimento)}` : p.vencimento === hoje() ? "que vence hoje" : `com vencimento em ${dataBR(p.vencimento)}`;
+    const pag = String(cfg.dados_pagamento || "").trim();
+    const texto = `Oi${nome ? " " + nome : ""}! Tudo bem? 😊\nPassando para lembrar da parcela ${p.n} dos honorários, no valor de ${brl(p.valor)}, ${quando}.${pag ? `\n\nPara pagamento: ${pag}` : ""}\n\nSe já pagou, me manda o comprovante por aqui que eu dou baixa. Obrigado!`;
+    window.open(`https://wa.me/${tel}?text=${encodeURIComponent(texto)}`, "_blank");
+    const novas = (d.honorarios_parcelas || []).map((x: any, i: number) => (i === p.idx ? { ...x, cobrado_em: [...(Array.isArray(x.cobrado_em) ? x.cobrado_em : []), new Date().toISOString()].slice(-10) } : x));
+    await salvarContrato(wsId, {}, { ...d, honorarios_parcelas: novas } as any, c.id, c.dados_customizados);
+    void carregar();
+  };
+
   const alternar = async (p: any) => {
     const c: Contrato = p.contrato, d = rev(c);
     setOcupado(`${c.id}-${p.idx}`);
@@ -80,7 +102,15 @@ export default function Honorarios({ dados, ir }: any) {
               <td style={tdStyle}>{dataBR(p.vencimento)}{p.pago_em && <div style={{ fontSize: 12, color: "#94A3B8" }}>paga em {dataBR(p.pago_em)}</div>}</td>
               <td style={{ ...tdStyle, textAlign: "right", fontWeight: 800 }}>{brl(p.valor)}</td>
               <td style={tdStyle}><Pill texto={p.pago_em ? "Paga" : at ? "Atrasada" : "Em aberto"} cor={p.pago_em ? C.green : at ? C.red : C.amber} /></td>
-              <td style={{ ...tdStyle, textAlign: "right" }}><Btn variante="ghost" disabled={ocupado === `${p.contrato.id}-${p.idx}`} onClick={() => alternar(p)}>{p.pago_em ? "Desfazer" : "Dar baixa"}</Btn></td>
+              <td style={{ ...tdStyle, textAlign: "right" }}>
+                <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                  {!p.pago_em && (() => { const ult = Array.isArray(p.cobrado_em) ? p.cobrado_em[p.cobrado_em.length - 1] : null; return <>
+                    {ult && <span title={`Cobrado ${p.cobrado_em.length}x`} style={{ fontSize: 11, color: "#94A3B8", whiteSpace: "nowrap" }}>cobrado {dataBR(String(ult).slice(0, 10))}</span>}
+                    <Btn variante="ghost" onClick={() => void cobrar(p)}>💬 Cobrar</Btn>
+                  </>; })()}
+                  <Btn variante="ghost" disabled={ocupado === `${p.contrato.id}-${p.idx}`} onClick={() => alternar(p)}>{p.pago_em ? "Desfazer" : "Dar baixa"}</Btn>
+                </div>
+              </td>
             </tr>
           );
         })}

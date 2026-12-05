@@ -2395,6 +2395,10 @@ export function ChatSection() {
   const aplicarRespostaRapida = async (r: (typeof respostasRapidas)[number], enviarAgora = false) => {
 
     setShowRespostas(false);
+    // Variáveis na resposta rápida: {nome} = primeiro nome do cliente, {vendedor} = quem está atendendo.
+    const primeiroNome = (() => { const n = String(atendimentoAtivo?.nome || '').trim(); return !n || /^\+?\d[\d\s()-]*$/.test(n) ? '' : n.split(/\s+/)[0].charAt(0).toUpperCase() + n.split(/\s+/)[0].slice(1).toLowerCase(); })();
+    const meuNome = String(usuariosWs.find((u) => u.email?.toLowerCase() === user?.email?.toLowerCase())?.nome || user?.email?.split('@')[0] || '');
+    const textoRR = String(r.mensagem || '').replace(/\{nome\}/gi, primeiroNome).replace(/\{vendedor\}/gi, meuNome).replace(/ ,/g, ',').replace(/Oi !/g, 'Oi!');
 
     // Se houver mídia, o texto será enviado somente como legenda.
     // Nunca o mantenha simultaneamente no composer.
@@ -2414,30 +2418,30 @@ export function ChatSection() {
             numero: atendimentoAtivo.numero,
             canalId: String(atendimentoAtivo.canal_id),
             workspaceId: wsId,
-            legenda: r.mensagem || "",
+            legenda: textoRR || "",
           }),
         });
         const data = await resp.json();
         if (!data.success) {
           // Se a mídia falhar, restaura o texto para envio manual.
-          setMensagem(r.mensagem || "");
+          setMensagem(textoRR || "");
           notify("Erro ao enviar mídia da resposta rápida: " + (data.error || "desconhecido"), "erro");
         } else {
           refletirAtividadeAtendimento(
             { id: atendimentoAtivo.id, numero: atendimentoAtivo.numero, canalId: atendimentoAtivo.canal_id },
-            r.mensagem || r.midia_nome || "Mídia enviada",
+            textoRR || r.midia_nome || "Mídia enviada",
             new Date().toISOString(),
             true,
           );
         }
       } catch (e: any) {
-        setMensagem(r.mensagem || "");
+        setMensagem(textoRR || "");
         notify("Erro ao enviar mídia da resposta rápida: " + (e?.message || "desconhecido"), "erro");
       } finally { enviandoMsgRef.current = false; setEnviandoMsg(false); }
     } else {
       // Sem mídia, mantém o comportamento de preencher para revisão.
-      if (enviarAgora) await enviarMensagem(r.mensagem || "");
-      else setMensagem(r.mensagem || "");
+      if (enviarAgora) await enviarMensagem(textoRR || "");
+      else setMensagem(textoRR || "");
     }
   };
 
