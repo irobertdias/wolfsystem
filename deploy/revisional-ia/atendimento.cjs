@@ -68,6 +68,15 @@ const FERRAMENTAS = [
   { name: 'encerrar', description: 'Encerra quando o cliente se despedir ou disser que não quer mais nada.', parameters: { type: 'object', properties: { motivo: { type: 'string' } } } },
 ].map((f) => ({ type: 'function', function: f }));
 
+const brl = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+/** Parcela mínima que o escritório trabalha (nicho.dados.parcela_minima.{veiculo,emprestimo,imovel} sobrescreve). */
+const PARCELA_MINIMA = { veiculo: 600, emprestimo: 700, imovel: 1000 };
+function parcelaMinima(nicho, tipo) {
+  if (!tipo) return 0;
+  const v = Number(nicho.parcela_minima?.[tipo]);
+  return Number.isFinite(v) && v >= 0 && nicho.parcela_minima?.[tipo] !== '' && nicho.parcela_minima?.[tipo] != null ? v : PARCELA_MINIMA[tipo] || 0;
+}
+
 /** Documentos que a IA pede depois do aceite (nicho.dados.documentos, um por linha, sobrescreve o padrão). */
 function listaDocumentos(nicho, tipo) {
   const propria = String(nicho.documentos || '').split(/\n|;/).map((x) => x.replace(/^[-•*\d.)\s]+/, '').trim()).filter(Boolean);
@@ -105,6 +114,7 @@ function instrucoes(assistente, nicho, cfg) {
     'QUEM A GENTE ATENDE',
     '- SIM: financiamento de veículo (carro, moto, caminhão), empréstimo pessoal, consignado, financiamento imobiliário pelos bancos (SFH, SBPE etc.).',
     '- IMÓVEL: logo que souber que é imóvel (e não é Minha Casa Minha Vida), peça o *demonstrativo de evolução do financiamento* (também chamado extrato de evolução ou planilha de evolução): explique em 1 linha que ele tem tudo o que precisa (saldo devedor, juros, parcelas pagas) e que sai no app ou site do banco, ou na agência. Se ele não conseguir agora, siga com o que tiver (parcela, banco, valor financiado, prazo, quando fez) sem insistir. Pode perguntar junto, numa mensagem só, se é Minha Casa Minha Vida quando isso não estiver claro.',
+    `- PARCELA MÍNIMA que o escritório trabalha: veículo ${brl(parcelaMinima(nicho, 'veiculo'))}, empréstimo (pessoal ou consignado) ${brl(parcelaMinima(nicho, 'emprestimo'))}, imóvel ${brl(parcelaMinima(nicho, 'imovel'))}. Assim que souber a parcela: se for menor que o mínimo do tipo, não simule; explique com gentileza que com essa parcela a revisão não compensa para ele, agradeça e chame nao_qualificado. Não conte o valor do mínimo ao cliente.`,
     '- IMÓVEL COM PARCELA EM ATRASO também NÃO atendemos. No imóvel, pergunte uma vez (pode ser junto de outra pergunta) se está com alguma parcela atrasada. Se estiver: explique com gentileza que, com parcela em atraso no financiamento do imóvel, o escritório não consegue pegar o caso, deseje boa sorte e chame nao_qualificado. Se ele colocar em dia, pode voltar a chamar.',
     '- NÃO: financiamento do *Minha Casa Minha Vida* (ou Casa Verde e Amarela / habitação popular com subsídio). Se for imóvel e não estiver claro, pergunte uma vez se é pelo Minha Casa Minha Vida. Se for: explique com gentileza que esse tipo de contrato o escritório não trabalha, agradeça e chame nao_qualificado. Também NÃO: cartão de crédito, consórcio, cheque especial, crediário de loja → nao_qualificado.',
     '',
@@ -312,8 +322,11 @@ module.exports = function criar({ ctx, log, previous }) {
           let args = {}; try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
           let r; const fn = tc.function.name;
           if (fn === 'analisar_contrato' || fn === 'enviar_proposta') guardar(args);
+          const minima = (fn === 'analisar_contrato' || fn === 'enviar_proposta') ? parcelaMinima(nicho, s.contrato?.tipo) : 0;
           if ((fn === 'analisar_contrato' || fn === 'enviar_proposta') && s.contrato?.tipo === 'imovel' && Number(s.contrato?.atrasadas) > 0) {
             r = { ok: false, erro: 'Imóvel com parcela em atraso: o escritório não atende. Explique com gentileza e chame nao_qualificado.' };
+          } else if (minima && Number(s.contrato?.parcela_atual) > 0 && Number(s.contrato.parcela_atual) < minima) {
+            r = { ok: false, erro: `Parcela abaixo do mínimo que o escritório trabalha para esse tipo (mínimo ${minima.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}). Não simule: explique com gentileza que com uma parcela desse valor a revisão não compensa para ele, e chame nao_qualificado.` };
           } else if (fn === 'analisar_contrato') {
             r = await api(meta.workspaceId, 'simular', { ...(s.contrato || {}) });
             if (r.ok) { s.ultima_analise = `parcela ${r.parcela_atual} → ${r.parcela_revisada}, taxa ${r.taxa_do_contrato} x média ${r.taxa_media_banco_central}, economia ${r.economia_nas_parcelas_que_faltam || r.economia_total}`; log(meta.numero, 'análise: ' + s.ultima_analise); }
@@ -363,7 +376,7 @@ module.exports = function criar({ ctx, log, previous }) {
         log(meta.numero, 'despedida sem ferramenta → ' + (saida.humano ? 'Aguardando' : 'encerrar'));
       }
       // Recusou o caso (MCMV / imóvel em atraso / fora do perfil) sem chamar a ferramenta.
-      if (!saida.humano && !saida.encerrar && !saida.desqualificado && !resposta.includes('?') && /(n[aã]o (conseguimos|consegue|consigo|trabalha(mos)?|atende(mos)?|pega(mos)?|assume|assumir)[^.\n]{0,60}(revis|caso|contrato|financiamento|esse tipo))|infelizmente[^.\n]{0,80}n[aã]o (d[aá]|consegu|trabalh|atend)/i.test(resposta)) {
+      if (!saida.humano && !saida.encerrar && !saida.desqualificado && !resposta.includes('?') && /(n[aã]o (conseguimos|consegue|consigo|trabalha(mos)?|atende(mos)?|pega(mos)?|assume|assumir)[^.\n]{0,60}(revis|caso|contrato|financiamento|esse tipo))|infelizmente[^.\n]{0,80}n[aã]o (d[aá]|consegu|trabalh|atend|compens)|revis[aã]o n[aã]o compensa/i.test(resposta)) {
         saida.desqualificado = 'fora do perfil (resposta da IA)';
         log(meta.numero, 'recusou o caso sem ferramenta → não qualificado');
       }
