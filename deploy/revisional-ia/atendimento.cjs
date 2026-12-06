@@ -147,7 +147,11 @@ module.exports = function criar({ ctx, log, previous }) {
     // Modo teste: só quem mandou a palavra de teste conversa com a IA.
     if (nicho.modo_teste && !s.liberado) {
       const palavra = semAcento(nicho.palavra_teste || 'teste ia').trim();
-      if (novo && semAcento(novo).includes(palavra)) { s.liberado = true; log(meta.numero, 'modo teste: número liberado'); }
+      // Números de teste fixos (DDD + últimos 8 dígitos, com ou sem o 9).
+      const chave = (n) => { const d = String(n || '').replace(/\D/g, '').replace(/^55/, ''); return d.length >= 10 ? d.slice(0, 2) + d.slice(-8) : ''; };
+      const numerosTeste = String(nicho.numeros_teste || '').split(/[,;\s]+/).map(chave).filter(Boolean);
+      if (numerosTeste.includes(chave(meta.numero))) { s.liberado = true; log(meta.numero, 'modo teste: número de teste'); }
+      else if (novo && semAcento(novo).includes(palavra)) { s.liberado = true; log(meta.numero, 'modo teste: número liberado'); }
       else {
         if (!novo) return { aguardarInput: true }; // entrada no bloco: espera a 1ª mensagem
         log(meta.numero, 'modo teste: fora do teste → fila da equipe');
