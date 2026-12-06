@@ -56,10 +56,23 @@ const FERRAMENTAS = [
   { name: 'analisar_contrato', description: 'Faz a análise revisional do contrato: compara a taxa de juros do contrato com a taxa média do Banco Central do mês do contrato e calcula a parcela revisada, a redução por mês, a economia nas parcelas que faltam e o valor a restituir do que já foi pago. Use assim que tiver banco, valor financiado, parcela, prazo e (parcelas pagas OU data do contrato). Não grava nada.', parameters: { type: 'object', properties: DADOS_CONTRATO, required: ['tipo'] } },
   { name: 'enviar_proposta', description: 'Gera a proposta oficial da análise e devolve o LINK para o cliente ver tudo e aceitar com um toque. Use depois de apresentar a análise e o cliente quiser seguir / ver a proposta. Precisa do nome completo do cliente. O telefone é preenchido sozinho.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome completo do cliente' }, cpf: { type: 'string', description: 'CPF, se o cliente informou ou estava no contrato' }, novo: { type: 'boolean', description: 'true só se for OUTRO contrato do mesmo cliente' }, ...DADOS_CONTRATO }, required: ['nome', 'tipo'] } },
   { name: 'consultar_propostas', description: 'Mostra as propostas deste cliente: status (enviada, visualizada, aceita, recusada, expirada), link e validade.', parameters: { type: 'object', properties: {} } },
-  { name: 'passar_para_vendedor', description: 'LEAD QUALIFICADO: coloca o atendimento em "Aguardando" para um vendedor da equipe assumir. Use quando o cliente tem contrato que dá para trabalhar (veículo, empréstimo pessoal/consignado ou imóvel que NÃO seja Minha Casa Minha Vida) e: a proposta foi enviada; OU a simulação mostrou redução e ele quer seguir / tem dúvidas de valores, honorários, processo; OU ele pediu para falar com uma pessoa; OU ele aceitou a proposta. Mande junto um resumo curto para o vendedor.', parameters: { type: 'object', properties: { motivo: { type: 'string', description: 'por que está passando (ex.: proposta enviada, aceitou, quer falar com alguém)' }, resumo: { type: 'string', description: 'resumo para o vendedor: tipo, banco, parcela, simulação, o que o cliente quer' } }, required: ['motivo', 'resumo'] } },
+  { name: 'pedir_documentos', description: 'Abre a etapa de DOCUMENTOS e devolve a lista do que o escritório precisa para montar o contrato. Use quando o cliente ACEITOU a proposta, ou quando a simulação foi preliminar (sem proposta formal) e ele quer seguir.', parameters: { type: 'object', properties: {} } },
+  { name: 'registrar_documento', description: 'Marca um documento da lista como recebido (o cliente mandou a foto/PDF e dá para ver que é esse documento) ou como "nao_tem" (o cliente disse que não tem / não consegue agora). Chame uma vez por documento.', parameters: { type: 'object', properties: { documento: { type: 'string', description: 'nome do documento, como está na lista' }, situacao: { type: 'string', enum: ['recebido', 'nao_tem'] }, obs: { type: 'string', description: 'observação curta (ex.: foto cortada, só frente)' } }, required: ['documento', 'situacao'] } },
+  { name: 'passar_para_vendedor', description: 'LEAD QUALIFICADO PRONTO: coloca o atendimento em "Aguardando" para um vendedor assumir. Use: (a) na etapa de documentos, quando todos foram recebidos ou o cliente disse que não tem os que faltam; (b) quando o cliente RECUSOU a proposta e você já entendeu o motivo e não conseguiu reverter; (c) quando ele pede para falar com uma pessoa ou tem dúvida que só o especialista resolve (honorários, processo). NÃO use só porque mandou a proposta: aí você espera o cliente decidir.', parameters: { type: 'object', properties: { motivo: { type: 'string', description: 'ex.: documentos completos, faltam 2 documentos, recusou por X, pediu atendente' }, resumo: { type: 'string', description: 'resumo para o vendedor: tipo, banco, parcela, simulação, proposta, documentos recebidos/faltando, o que o cliente quer' } }, required: ['motivo', 'resumo'] } },
   { name: 'nao_qualificado', description: 'Cliente que NÃO dá para atender: financiamento do Minha Casa Minha Vida (ou Casa Verde e Amarela / habitação popular com subsídio), ou algo que não é financiamento/empréstimo (cartão de crédito, consórcio, cheque especial, dívida de loja etc.). Antes, explique com gentileza na sua resposta. Encerra o atendimento sem passar para vendedor.', parameters: { type: 'object', properties: { motivo: { type: 'string' } }, required: ['motivo'] } },
   { name: 'encerrar', description: 'Encerra quando o cliente se despedir ou disser que não quer mais nada.', parameters: { type: 'object', properties: { motivo: { type: 'string' } } } },
 ].map((f) => ({ type: 'function', function: f }));
+
+/** Documentos que a IA pede depois do aceite (nicho.dados.documentos, um por linha, sobrescreve o padrão). */
+function listaDocumentos(nicho, tipo) {
+  const propria = String(nicho.documentos || '').split(/\n|;/).map((x) => x.replace(/^[-•*\d.)\s]+/, '').trim()).filter(Boolean);
+  if (propria.length) return propria;
+  const base = ['RG ou CNH (frente e verso)', 'CPF (se não estiver no documento)', 'Comprovante de endereço recente (até 90 dias)', 'Comprovante de renda (holerite, extrato ou declaração)'];
+  if (tipo === 'veiculo') return [...base, 'Contrato do financiamento (ou carnê/boletos)', 'Documento do veículo (CRLV)', 'Extrato ou demonstrativo de pagamentos do banco, se tiver'];
+  if (tipo === 'imovel') return [...base, 'Contrato do financiamento imobiliário', 'Extrato de evolução do financiamento (pede no app ou agência do banco)', 'Matrícula do imóvel, se tiver'];
+  if (tipo === 'emprestimo') return [...base, 'Contrato do empréstimo (ou extrato de empréstimos)', 'Extrato do INSS ou contracheque com o desconto, se for consignado'];
+  return [...base, 'Contrato (ou carnê/boletos)'];
+}
 
 function instrucoes(assistente, nicho, cfg) {
   const nome = assistente.nome || 'a consultora virtual';
@@ -68,7 +81,7 @@ function instrucoes(assistente, nicho, cfg) {
     `Você é ${nome}, consultora da ${empresa}, escritório especializado em REVISÃO DE CONTRATOS de financiamento e empréstimo (juros abusivos). Atende pelo WhatsApp quem paga parcela alta de financiamento de veículo, empréstimo pessoal/consignado ou financiamento imobiliário. Você é uma vendedora excelente: acolhedora, segura, consultiva, explica simples e conduz a conversa.`,
     `Hoje é ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}.`,
     '',
-    'OBJETIVO: entender o contrato, simular quanto o cliente pode economizar, e entregar o LEAD QUALIFICADO para a equipe de vendas (passar_para_vendedor → fica em "Aguardando" para um vendedor assumir).',
+    'OBJETIVO: entender o contrato, simular quanto o cliente pode economizar, mandar a proposta, acompanhar o aceite ou a recusa, juntar os documentos e só então entregar o lead pronto para a equipe de vendas (passar_para_vendedor → fica em "Aguardando" para um vendedor assumir).',
     '',
     'JEITO DE FALAR (o mais importante: parecer uma pessoa de verdade, nunca um robô)',
     '- Escreva como uma consultora experiente digitando no WhatsApp: frases curtas, naturais, do jeito que a gente fala. Português do Brasil, simpático e direto.',
@@ -92,9 +105,14 @@ function instrucoes(assistente, nicho, cfg) {
     '2. Levante os dados (veja NUNCA REPITA PERGUNTA). Quando o sistema ler um documento (MEMÓRIA → Contrato lido), comente em 1 linha o que viu e pergunte só o que faltar. Se a leitura falhar, peça uma foto mais nítida uma vez; se não der, siga com o que o cliente disser.',
     '3. Chame analisar_contrato e apresente de forma simples: taxa do contrato x taxa média do Banco Central, parcela hoje → parcela revisada, quanto reduz por mês e quanto economiza no total (e a restituição, se houver). Diga que é uma *estimativa*. Se dados_estimados_pelo_sistema tiver itens ou simulacao_preliminar=true, diga que é uma simulação inicial com base no que ele passou e que o especialista confirma com o contrato.',
     '4. Se tem_o_que_revisar=false: seja honesta, a taxa está dentro da média e não compensa revisar; agradeça e chame encerrar.',
-    '5. Mostrou redução: pergunte se ele quer seguir. Se simulacao_preliminar=true, NÃO peça nome nem fale em proposta: querendo seguir, passe direto (passar_para_vendedor). Senão, querendo, peça o nome completo e chame enviar_proposta. Saiu o link → mande o link (ele vê a análise e aceita com um toque) e, NA MESMA RESPOSTA, diga que um especialista da equipe vai chamar ele aqui para dar sequência, e chame passar_para_vendedor.',
-    '6. Se a proposta não puder sair (simulação preliminar, sem nome completo, cliente com pressa ou com dúvidas de valores/honorários/processo), não trave: diga que vai deixar um especialista falar com ele e chame passar_para_vendedor com o resumo.',
-    '7. Cliente pediu para falar com uma pessoa, ou disse que aceitou → passar_para_vendedor.',
+    '5. Mostrou redução: pergunte se ele quer seguir. Se simulacao_preliminar=true, NÃO peça nome nem fale em proposta: querendo seguir, chame pedir_documentos (o contrato dele entra na lista e o especialista confirma os números). Senão, querendo, peça o nome completo e chame enviar_proposta.',
+    '6. Saiu o link → mande o link, diga que nele ele vê a análise completa e pode *aceitar* ou *recusar*, e que você fica aqui para qualquer dúvida. NÃO passe para o vendedor ainda: espere a decisão. O sistema te avisa quando ele aceitar ou recusar no link (mensagem "[sistema] ..."). Se ele disser aqui que aceitou, confira com consultar_propostas.',
+    '7. ACEITOU (aviso do sistema ou confirmado): comemore junto com ele de forma natural, explique em 1 ou 2 linhas o próximo passo (o escritório monta o contrato de prestação de serviço e entra com a revisão) e chame pedir_documentos. Peça os documentos aos poucos, 1 ou 2 por mensagem, explicando para que servem se ele perguntar. Ele pode mandar foto ou PDF.',
+    '8. ETAPA DE DOCUMENTOS: a cada arquivo, veja o que é e chame registrar_documento. Diga o que chegou e o que ainda falta (sem repetir a lista inteira toda vez). Foto ruim (cortada, escura, sem o verso) → peça de novo só aquela. Não tem algum? Sem drama: chame registrar_documento com nao_tem NA HORA, para cada um que ele disse que não tem (inclusive "o resto não tenho"), e siga. Vai mandar depois? Tudo bem, fica como "falta" e você espera. Quando todos estiverem recebidos ou marcados como nao_tem, avise que está tudo com a equipe, que um especialista vai chamar ele aqui para finalizar o contrato, e chame passar_para_vendedor com o resumo (inclua o que ficou faltando).',
+    '9. RECUSOU: não insista de cara. Pergunte com leveza o que pesou (valor, desconfiança, quer pensar, outro motivo) e responda à objeção. Se ele mudar de ideia, mande de novo a proposta (enviar_proposta com novo=true). Se continuar não querendo, respeite, diga que um especialista pode tirar dúvidas se ele quiser e chame passar_para_vendedor com o motivo da recusa.',
+    '10. Cliente pediu para falar com uma pessoa, ou tem dúvida de honorários/processo que só o especialista responde → passar_para_vendedor (se já estiver na etapa de documentos, peça antes os que der).',
+    '',
+    'AVISOS DO SISTEMA: mensagens que começam com "[sistema]" não foram escritas pelo cliente, são avisos do sistema (ex.: cliente aceitou ou recusou no link). Não responda ao sistema: fale com o cliente a partir do aviso, como se você tivesse acabado de ver.',
     '',
     'CONHECIMENTO (use em linguagem simples)',
     '- O Banco Central publica a taxa média de juros de cada tipo de crédito em cada mês. Contratos com juros muito acima dessa média podem ser revisados (Código de Defesa do Consumidor e entendimento dos tribunais), para reduzir a parcela e recuperar o que foi pago a mais.',
@@ -113,24 +131,58 @@ function instrucoes(assistente, nicho, cfg) {
     '- Não diga "vi no seu contrato" se o cliente não mandou documento: diga "com base no que você me passou".',
     '- Se uma ferramenta der erro, siga o que o erro orienta; nunca peça de novo um dado que o cliente já disse que não tem. Se não resolver, passar_para_vendedor.',
     '- Sempre que chamar passar_para_vendedor, nao_qualificado ou encerrar, escreva junto a sua última mensagem para o cliente (natural, curta).',
+    '- NUNCA fale de custo, honorários, se paga adiantado ou não, parcelamento do serviço, "sem compromisso" ou "não paga nada": você não sabe as condições. Diga que o especialista explica as condições e, se o cliente quiser saber, passar_para_vendedor.',
+    '- Toda despedida tem que vir com uma ferramenta: recusou a proposta (que tinha redução) e não quer mais → passar_para_vendedor com o motivo; sem redução ou só se despediu → encerrar; fora do perfil → nao_qualificado. Nunca escreva "vou encerrar o atendimento".',
+    '- Primeira mensagem: cumprimente e pergunte direto o tipo de contrato, sem "Como posso te ajudar".',
+    '- Nunca escreva "Como posso te ajudar?", "Fico à disposição", "Qualquer dúvida estou aqui" no fim de toda mensagem: isso é coisa de robô.',
     `DADOS DO ESCRITÓRIO: ${JSON.stringify({ empresa: cfg.empresa, validade_proposta_horas: cfg.validade_proposta_horas, tipos: cfg.tipos, metodo: cfg.metodo })}`,
     assistente.regras ? `REGRAS DO ATENDIMENTO: ${assistente.regras}` : '',
     nicho.prompt ? `ROTEIRO DO FLUXO:\n${nicho.prompt}` : '',
   ].filter((l) => l !== '').join('\n');
 }
 
-async function chamarIA({ apiKey, modelo, mensagens }) {
+async function chamarIA({ apiKey, modelo, mensagens, ferramentas = FERRAMENTAS }) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 60000);
   try {
     const r = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST', signal: ctl.signal,
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: modelo, messages: mensagens, tools: FERRAMENTAS, temperature: 0.7 }),
+      body: JSON.stringify({ model: modelo, messages: mensagens, tools: ferramentas, temperature: 0.7 }),
     });
     const j = await r.json();
     if (!r.ok) throw Object.assign(new Error(j?.error?.message || 'OpenAI ' + r.status), { status: r.status, codigo: j?.error?.code });
     return j.choices[0].message;
   } finally { clearTimeout(t); }
+}
+
+/**
+ * Documento recebido no WhatsApp depois do aceite → pasta da venda no CRM
+ * (documentos-clientes/<ws>/vendas/<id>/, a mesma do envio pelo link da proposta).
+ */
+async function guardarNaPasta(ctx, ws, propostaId, nomeDoc, arquivos, s) {
+  try {
+    if (!propostaId || !arquivos?.length) return 0;
+    const { data: p } = await ctx.supabase.from('revisional_propostas').select('dados').eq('id', propostaId).eq('workspace_id', ws).maybeSingle();
+    const id = Number(p?.dados?.crm_proposta_id) || 0;
+    if (!id) return 0;
+    const fs = require('node:fs');
+    const d = semAcento(nomeDoc);
+    const tipo = /rg|cnh|identidade/.test(d) ? 'identidade-frente' : /endereco|residencia/.test(d) ? 'comprovante-residencia' : 'outro';
+    s.arquivos_enviados ||= [];
+    let n = 0;
+    for (const arq of arquivos) {
+      if (s.arquivos_enviados.includes(arq)) continue;
+      const local = path.join(ctx.AUDIOS_DIR, path.basename(arq));
+      if (!fs.existsSync(local)) continue;
+      const ext = (path.extname(local).slice(1) || 'jpg').toLowerCase().replace('jpeg', 'jpg');
+      const mime = ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+      const nome = `${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}-cliente-${tipo}-${n}.${ext}`;
+      const { error } = await ctx.supabase.storage.from('documentos-clientes').upload(`${ws}/vendas/${id}/${nome}`, fs.readFileSync(local), { contentType: mime, upsert: false });
+      if (error) { console.error('[RevisionalIA] pasta da venda:', error.message); continue; }
+      s.arquivos_enviados.push(arq); n++;
+    }
+    return n;
+  } catch (e) { console.error('[RevisionalIA] pasta da venda:', e.message); return 0; }
 }
 
 /** Lead qualificado: aba "Aguardando" do Atendimento = status pendente e sem atendente (nem BOT). */
@@ -188,14 +240,22 @@ module.exports = function criar({ ctx, log, previous }) {
     if (!apiKey) { log(meta.numero, 'sem chave OpenAI no bloco Assistente'); return { aguardarInput: true }; }
 
     const bruto = s.pendentes.join('\n');
+    const arquivosDaVez = [...bruto.matchAll(/\[(?:img|file):([^\]\r\n]+)\]/gi)].map((m) => m[1].trim());
     try {
       let entrada = bruto, imagens = [];
       try { const m = await require('../claro-prime-v2/midia.cjs').preparar(bruto, { dir: ctx.AUDIOS_DIR, apiKey }); entrada = m.texto || bruto; imagens = m.imagens || []; } catch (e) { log(meta.numero, 'mídia: ' + e.message); }
 
+      // Avisos do sistema (aceite/recusa no link, vindos de eventos.cjs).
+      if (/\[sistema\][^\n]*ACEITOU/i.test(bruto)) s.decisao = 'aceita';
+      else if (/\[sistema\][^\n]*RECUSOU/i.test(bruto)) s.decisao = 'recusada';
+
       // Documento do contrato (foto/PDF/boleto): leitura separada, com formato fixo.
+      // Na etapa de documentos o arquivo vai direto para a IA ver qual documento é.
       let leitura = null;
-      try { delete require.cache[require.resolve('./contrato.cjs')]; leitura = await require('./contrato.cjs').lerContrato({ texto: bruto, dir: ctx.AUDIOS_DIR, apiKey, modelo: assistente.modelo }); }
-      catch (e) { log(meta.numero, 'leitura do contrato: ' + e.message); }
+      if (s.fase !== 'documentos') {
+        try { delete require.cache[require.resolve('./contrato.cjs')]; leitura = await require('./contrato.cjs').lerContrato({ texto: bruto, dir: ctx.AUDIOS_DIR, apiKey, modelo: assistente.modelo }); }
+        catch (e) { log(meta.numero, 'leitura do contrato: ' + e.message); }
+      }
       let avisoLeitura = '';
       if (leitura) {
         if (leitura.ok) {
@@ -217,19 +277,26 @@ module.exports = function criar({ ctx, log, previous }) {
         nomeContato ? `Nome no WhatsApp: ${nomeContato}` : '',
         s.ultima_analise ? `Última análise: ${s.ultima_analise}` : '',
         s.proposta ? `Proposta enviada: nº ${s.proposta.numero}, link ${s.proposta.link}, vale até ${s.proposta.valida_ate}` : '',
+        s.decisao ? `Decisão do cliente no link: ${s.decisao.toUpperCase()}` : '',
+        s.fase === 'documentos' ? `ETAPA DE DOCUMENTOS. Situação: ${JSON.stringify((s.documentos || []).map((d) => ({ documento: d.nome, situacao: d.situacao || 'falta', obs: d.obs || undefined })))}` : '',
       ].filter(Boolean).join('\n');
       const textoUsuario = [entrada, avisoLeitura].filter(Boolean).join('\n');
       const conteudo = imagens.length ? [{ type: 'text', text: textoUsuario || '(o cliente mandou uma imagem)' }, ...imagens.slice(0, 3).map((u) => ({ type: 'image_url', image_url: { url: u } }))] : textoUsuario;
       const msgs = [{ role: 'system', content: instrucoes(assistente, nicho, cfg) + (memoria ? '\n\nMEMÓRIA DA CONVERSA:\n' + memoria : '') }, ...s.historico.slice(-30), { role: 'user', content: conteudo }];
       const modelo = assistente.modelo || 'gpt-4.1', reserva = assistente.modelo_reserva || 'gpt-4.1-mini';
-      const saida = { humano: null, resumo: '', desqualificado: null, encerrar: null }; let resposta = ''; let propostaAgora = false;
+      const saida = { humano: null, resumo: '', desqualificado: null, encerrar: null }; let resposta = '';
+      // Aviso de recusa: primeiro entender o motivo (sem passar nem encerrar nesta resposta).
+      const avisoRecusa = /\[sistema\][^\n]*RECUSOU/i.test(bruto);
+      const avisoAceite = /\[sistema\][^\n]*ACEITOU/i.test(bruto);
+      const ferramentas = avisoRecusa || avisoAceite ? FERRAMENTAS.filter((t) => !['passar_para_vendedor', 'encerrar', 'nao_qualificado'].includes(t.function.name)) : FERRAMENTAS;
+      if (avisoRecusa) msgs.push({ role: 'system', content: 'Agora: o cliente acabou de recusar no link. Pergunte com leveza o que pesou (se ele não escreveu o motivo) ou responda ao motivo que ele escreveu. Não se despeça e não fale em passar para especialista nesta mensagem.' });
       const CAMPOS = Object.keys(DADOS_CONTRATO);
       const guardar = (a) => { s.contrato = { ...(s.contrato || {}), ...Object.fromEntries(CAMPOS.filter((x) => a[x] !== undefined && a[x] !== null && a[x] !== '').map((x) => [x, a[x]])) }; };
 
       for (let volta = 0; volta < 10; volta++) {
         let m;
-        try { m = await chamarIA({ apiKey, modelo, mensagens: msgs }); }
-        catch (e) { if (e.status === 401 || e.codigo === 'insufficient_quota') throw e; log(meta.numero, 'modelo principal falhou, usando reserva: ' + e.message); m = await chamarIA({ apiKey, modelo: reserva, mensagens: msgs }); }
+        try { m = await chamarIA({ apiKey, modelo, mensagens: msgs, ferramentas }); }
+        catch (e) { if (e.status === 401 || e.codigo === 'insufficient_quota') throw e; log(meta.numero, 'modelo principal falhou, usando reserva: ' + e.message); m = await chamarIA({ apiKey, modelo: reserva, mensagens: msgs, ferramentas }); }
         msgs.push(m);
         if (!m.tool_calls?.length) { resposta = String(m.content || '').trim(); break; }
         for (const tc of m.tool_calls) {
@@ -245,10 +312,27 @@ module.exports = function criar({ ctx, log, previous }) {
             r = await api(meta.workspaceId, 'enviar_proposta', { ...(s.contrato || {}), consultor_nome: assistente.nome ? `${assistente.nome} (IA)` : 'Vendedora IA', cliente: { nome: args.nome || s.cliente?.nome || nomeContato, telefone: so(meta.numero), documento: cpf }, novo: args.novo === true });
             if (r.ok) {
               s.proposta = { id: r.proposta_id, numero: r.numero, link: r.link, valida_ate: r.valida_ate }; log(meta.numero, `proposta ${r.numero} ${r.ja_existia ? '(a mesma)' : 'criada'} — ${r.parcela_revisada}`);
-              propostaAgora = true;
-              r = { ...r, aviso: 'Mande o link e diga que um especialista vai chamar ele aqui para dar sequência; chame passar_para_vendedor.' };
+              delete s.decisao;
+              r = { ...r, aviso: 'Mande o link, diga que nele ele vê tudo e pode aceitar ou recusar, e que você fica aqui. NÃO passe para o vendedor agora: espere a decisão.' };
             }
-          } else if (fn === 'consultar_propostas') r = await api(meta.workspaceId, 'status', { telefone: so(meta.numero) });
+          } else if (fn === 'consultar_propostas') {
+            r = await api(meta.workspaceId, 'status', { telefone: so(meta.numero) });
+            const ult = r.ok && r.propostas?.[0];
+            if (ult && ['aceita', 'recusada'].includes(ult.status)) s.decisao = ult.status;
+          } else if (fn === 'pedir_documentos') {
+            if (s.fase !== 'documentos') { s.fase = 'documentos'; s.documentos = listaDocumentos(nicho, s.contrato?.tipo).map((nome) => ({ nome })); log(meta.numero, 'etapa de documentos'); }
+            r = { ok: true, documentos: s.documentos.map((d) => ({ documento: d.nome, situacao: d.situacao || 'falta' })), aviso: 'Peça aos poucos (1 ou 2 por mensagem), começando pelos que faltam.' };
+          } else if (fn === 'registrar_documento') {
+            s.documentos ||= [];
+            const alvo = semAcento(args.documento);
+            let d = s.documentos.find((x) => semAcento(x.nome) === alvo) || s.documentos.find((x) => semAcento(x.nome).includes(alvo) || alvo.includes(semAcento(x.nome).split(' (')[0]));
+            if (!d) { d = { nome: String(args.documento).slice(0, 80) }; s.documentos.push(d); }
+            d.situacao = args.situacao === 'nao_tem' ? 'nao_tem' : 'recebido'; d.obs = args.obs ? String(args.obs).slice(0, 120) : undefined;
+            if (d.situacao === 'recebido') { const n = await guardarNaPasta(ctx, meta.workspaceId, s.proposta?.id, d.nome, arquivosDaVez, s); if (n) log(meta.numero, `${n} arquivo(s) na pasta da venda`); }
+            const faltam = s.documentos.filter((x) => !x.situacao).map((x) => x.nome);
+            r = { ok: true, faltam, completo: !faltam.length, aviso: faltam.length ? 'Diga o que chegou e peça o próximo.' : 'Todos os documentos resolvidos: avise o cliente e chame passar_para_vendedor.' };
+            log(meta.numero, `documento ${d.situacao}: ${d.nome}`);
+          }
           else if (fn === 'passar_para_vendedor' || fn === 'chamar_humano') { saida.humano = args.motivo || 'lead qualificado'; saida.resumo = args.resumo || ''; r = { ok: true, aviso: 'Feito. Na sua resposta, diga de forma natural que um especialista da equipe vai chamar ele aqui para dar sequência.' }; }
           else if (fn === 'nao_qualificado') { saida.desqualificado = args.motivo || 'fora do perfil'; r = { ok: true, aviso: 'Feito. Despeça-se com gentileza na sua resposta.' }; }
           else if (fn === 'encerrar') { saida.encerrar = args.motivo || 'despedida'; r = { ok: true }; }
@@ -256,8 +340,13 @@ module.exports = function criar({ ctx, log, previous }) {
           msgs.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(r).slice(0, 12000) });
         }
       }
-      // Proposta saiu e a IA esqueceu de passar: lead qualificado vai para a equipe do mesmo jeito.
-      if (propostaAgora && !saida.humano) { saida.humano = 'proposta enviada'; saida.resumo ||= s.ultima_analise || ''; }
+      // Despediu sem ferramenta: não deixa a conversa presa com a IA.
+      if (!saida.humano && !saida.encerrar && !saida.desqualificado && /encerr|boa sorte|até mais|tchau|qualquer coisa,? (é só|só) chamar/i.test(resposta) && /n[aã]o quero|obrigad|deixa pra l[aá]|sem interesse|tchau/i.test(bruto)) {
+        if (s.decisao === 'recusada') { saida.humano = 'recusou a proposta'; saida.resumo = `Recusou a proposta ${s.proposta?.numero || ''}. ${s.ultima_analise || ''}`; }
+        else saida.encerrar = 'despedida';
+        log(meta.numero, 'despedida sem ferramenta → ' + (saida.humano ? 'Aguardando' : 'encerrar'));
+      }
+      resposta = resposta.replace(/\n*\s*Vou encerrar (o|seu) atendimento( por)? aqui\.?\s*$/i, '').trim();
       if (!resposta && saida.humano) resposta = 'Vou deixar seu atendimento com um dos nossos especialistas, ele já te chama aqui pra dar sequência.';
       if (!resposta && !saida.humano && !saida.encerrar && !saida.desqualificado) resposta = 'Opa, me perdi aqui. Pode me mandar de novo?';
 
