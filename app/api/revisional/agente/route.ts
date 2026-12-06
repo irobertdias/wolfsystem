@@ -70,6 +70,7 @@ async function montar(b: any, ws: string) {
     if (p != null) { bruto.pagas = p; pagasEstimadas = true; }
   }
   const tx = await taxaMediaBacen(tipo, b.modalidade_emprestimo, b.data_contrato);
+  const estimados = completarFaltantes(tipo, b, bruto, tx?.taxa_mensal || 0, pagasEstimadas);
   if (tipo === "imovel") {
     Object.assign(bruto, { percentual_correcao: cfg.percentual_imovel, taxa_media_mensal: tx?.taxa_mensal || 0, taxa_media_ref: tx?.referencia || "" });
   } else {
@@ -77,7 +78,34 @@ async function montar(b: any, ws: string) {
     Object.assign(bruto, { metodo: "bacen", taxa_media_mensal: tx.taxa_mensal, taxa_media_ref: tx.referencia, percentual_correcao: cfg.percentual_veiculo, taxa_corrigida: cfg.taxa_veiculo });
   }
   const dados = normalizarDados(tipo, bruto);
-  return { tipo, dados, cfg, tx, pagasEstimadas, erros: validarDados(tipo, dados) };
+  return { tipo, dados, cfg, tx, pagasEstimadas, estimados, erros: validarDados(tipo, dados) };
+}
+
+/**
+ * Cliente não tem tudo? A simulação segue com o que ele passou: o que falta vira estimativa
+ * (marcada em `estimados`). Taxa do contrato desconhecida → taxa típica de contrato acima da
+ * média (média do Banco Central × fator). Precisa pelo menos da parcela ou do valor financiado.
+ */
+const PRAZO_PADRAO = { veiculo: 48, pessoal: 24, consignado: 84, imovel: 360 };
+const FATOR_TAXA = { veiculo: 1.5, emprestimo: 1.5, imovel: 1.25 };
+function completarFaltantes(tipo: TipoRevisional, b: any, bruto: Record<string, unknown>, mediaMensal: number, pagasPelaDataOk: boolean) {
+  const n = (v: unknown) => Number(v) || 0;
+  const est: string[] = [];
+  if (!String(b.banco || "").trim()) { bruto.banco = "Não informado"; est.push("banco"); }
+  if (!(n(b.prazo) > 0)) {
+    bruto.prazo = tipo === "imovel" ? PRAZO_PADRAO.imovel : tipo === "veiculo" ? PRAZO_PADRAO.veiculo : b.modalidade_emprestimo === "consignado" ? PRAZO_PADRAO.consignado : PRAZO_PADRAO.pessoal;
+    est.push("prazo");
+  }
+  const prazo = n(bruto.prazo);
+  const iMensal = n(b.taxa_mensal) > 0 ? n(b.taxa_mensal) / 100
+    : n(b.taxa_anual) > 0 ? Math.pow(1 + n(b.taxa_anual) / 100, 1 / 12) - 1
+    : (mediaMensal / 100) * FATOR_TAXA[tipo];
+  if (tipo === "imovel" && !(n(bruto.taxa_anual) > 0) && iMensal > 0) { bruto.taxa_anual = (Math.pow(1 + iMensal, 12) - 1) * 100; est.push("taxa_do_contrato"); }
+  const fatorPrice = iMensal > 0 ? (1 - Math.pow(1 + iMensal, -prazo)) / iMensal : prazo;
+  if (!(n(b.valor_financiado) > 0) && n(b.parcela_atual) > 0) { bruto.valor_financiado = Math.round(n(b.parcela_atual) * fatorPrice * 100) / 100; est.push("valor_financiado"); }
+  if (!(n(b.parcela_atual) > 0) && n(b.valor_financiado) > 0) { bruto.parcela_atual = Math.round((n(b.valor_financiado) / fatorPrice) * 100) / 100; est.push("parcela_atual"); }
+  if ((bruto.pagas === undefined || bruto.pagas === null || bruto.pagas === "") && !pagasPelaDataOk) { bruto.pagas = 0; est.push("parcelas_pagas"); }
+  return est;
 }
 
 function resumir(tipo: TipoRevisional, dados: DadosImovel | DadosVeiculo, tx: Awaited<ReturnType<typeof taxaMediaBacen>>, pagasEstimadas: boolean) {
@@ -146,9 +174,11 @@ export async function POST(request: NextRequest) {
 
     if (acao === "simular" || acao === "enviar_proposta") {
       const m = await montar(b, ws);
-      if (m.erros.length) return NextResponse.json({ ok: false, erro: `Faltam dados para a análise: ${m.erros.join("; ")}. Peça ao cliente (uma coisa por vez) ou peça a foto/PDF do contrato.` });
-      const { resultado, ia } = resumir(m.tipo, m.dados, m.tx, m.pagasEstimadas);
+      if (m.erros.length) return NextResponse.json({ ok: false, erro: `Para simular preciso pelo menos do valor da parcela (ou do valor financiado). Pergunte só isso ao cliente. Detalhe: ${m.erros.join("; ")}.` });
+      const { resultado, ia: base } = resumir(m.tipo, m.dados, m.tx, m.pagasEstimadas);
+      const ia = { ...base, dados_estimados_pelo_sistema: m.estimados, simulacao_preliminar: m.estimados.some((x) => ["valor_financiado", "parcela_atual", "taxa_do_contrato"].includes(x)) };
       if (acao === "simular") return NextResponse.json({ ok: true, ...ia });
+      if (ia.simulacao_preliminar) return NextResponse.json({ ok: false, erro: "Simulação feita com valores estimados: a proposta formal só sai com os números do contrato. Não peça de novo o que o cliente já disse que não tem: passe o lead para o vendedor (passar_para_vendedor) com o resumo da simulação." });
 
       if (!ia.tem_o_que_revisar) return NextResponse.json({ ok: false, erro: "A análise não mostrou redução (a taxa do contrato está dentro da média do Banco Central). Não mande proposta: explique com honestidade e ofereça um especialista (chamar_humano)." });
       const c = b.cliente || {};
