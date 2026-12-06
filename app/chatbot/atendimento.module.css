@@ -1,0 +1,95 @@
+/* Atendimento — menu lateral minimalista (desktop) e gaveta (celular). */
+.shell {
+  display: flex;
+  height: 100vh;
+  background: var(--a2-fundo, #F3F6F5);
+  font-family: var(--font-wolf), system-ui, sans-serif;
+  color: #0F172A;
+  overflow: hidden;
+  position: relative;
+}
+@supports (height: 100dvh) { .shell { height: 100dvh; } }
+
+/* ── menu ── */
+.menu {
+  width: 244px;
+  flex: 0 0 244px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-right: 1px solid #EBEFEE;
+  transition: width .2s ease, flex-basis .2s ease, transform .25s ease;
+  z-index: 50;
+  min-height: 0;
+}
+.recolhido { width: 72px; flex-basis: 72px; }
+
+.marca { display: flex; align-items: center; gap: 11px; padding: 18px 16px 14px; min-height: 68px; box-sizing: border-box; }
+.selo {
+  width: 36px; height: 36px; flex: 0 0 36px; border-radius: 11px;
+  display: grid; place-items: center;
+  background: linear-gradient(140deg, var(--w-500), var(--w-700));
+  box-shadow: 0 6px 14px -6px var(--w-600);
+}
+.selo img { width: 24px; height: 24px; object-fit: contain; }
+.marcaTexto { min-width: 0; line-height: 1.25; }
+.marcaTexto b { display: block; font-size: 14px; font-weight: 750; letter-spacing: -.01em; }
+.marcaTexto span { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #64748B; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ponto { width: 6px; height: 6px; border-radius: 50%; background: var(--w-500); flex: 0 0 6px; }
+.fechar { margin-left: auto; border: 0; background: #F3F6F5; color: #64748B; border-radius: 8px; width: 30px; height: 30px; display: grid; place-items: center; cursor: pointer; }
+
+.lista { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 4px 10px 12px; scrollbar-width: thin; }
+.grupo { margin-top: 14px; }
+.grupo:first-child { margin-top: 4px; }
+.titulo { padding: 0 10px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #A3AEBB; white-space: nowrap; }
+.recolhido .titulo { visibility: hidden; height: 0; padding: 0; }
+.recolhido .grupo { margin-top: 10px; padding-top: 10px; border-top: 1px solid #F0F3F2; }
+.recolhido .grupo:first-child { border-top: 0; padding-top: 0; }
+
+.item {
+  position: relative;
+  display: flex; align-items: center; gap: 11px;
+  width: 100%; height: 38px; padding: 0 10px; margin: 1px 0;
+  border: 0; border-radius: 10px; background: transparent;
+  color: #475569; font: inherit; font-size: 13.5px; font-weight: 550; text-align: left;
+  cursor: pointer; white-space: nowrap;
+  transition: background .12s ease, color .12s ease;
+}
+.item:hover { background: #F4F6F5; color: #0F172A; }
+.item svg { flex: 0 0 auto; opacity: .85; }
+.item.ativo { background: var(--w-50); color: var(--w-700); font-weight: 700; }
+.item.ativo svg { opacity: 1; }
+.item.ativo::before { content: ""; position: absolute; left: -10px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--w-600); }
+.rotulo { overflow: hidden; text-overflow: ellipsis; }
+.recolhido .item { justify-content: center; padding: 0; }
+.recolhido .rotulo { display: none; }
+
+.rodape { padding: 10px; border-top: 1px solid #F0F3F2; display: grid; gap: 2px; }
+
+.conteudo {
+  flex: 1; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  padding: 16px 20px 18px;
+  box-sizing: border-box;
+}
+
+/* ── celular ── */
+.abrirMenu {
+  position: fixed; top: 8px; left: 8px; z-index: 990;
+  width: 38px; height: 38px; border: 0; border-radius: 11px;
+  background: #fff; color: #0F172A; display: grid; place-items: center; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, .12);
+}
+.veu { position: fixed; inset: 0; background: rgba(15, 23, 42, .38); backdrop-filter: blur(2px); z-index: 999; }
+
+@media (max-width: 767px) {
+  .shell { position: fixed; inset: 0; width: 100%; }
+  .menu { position: fixed; top: 0; bottom: 0; left: 0; width: 284px; max-width: 86vw; z-index: 1000; transform: translateX(-100%); box-shadow: 6px 0 28px rgba(15, 23, 42, .16); }
+  .menu.aberto { transform: none; }
+  .item { height: 44px; font-size: 15px; }
+  .conteudo { padding: 0; }
+  .shell input, .shell textarea, .shell select { font-size: 16px; }
+}
+@media (min-width: 768px) and (max-width: 1280px) {
+  .conteudo { padding: 12px 14px 14px; }
+}
