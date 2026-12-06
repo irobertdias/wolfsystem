@@ -1,7 +1,8 @@
 'use strict';
 // ═══════════════════════════════════════════════════════════════════════
 // Vendedora IA do revisional — eventos da proposta (rodado pelo tick do push, ~20 s).
-//  • ACEITOU no link  → a IA comemora e passa a conversa para "Aguardando" (vendedor assume).
+//  • ACEITOU no link  → a IA comemora e a roleta de distribuição entrega a um vendedor
+//    (sem roleta / fora do horário → "Aguardando").
 //  • RECUSOU no link  → a IA continua com o cliente para tentar o aceite (nova proposta).
 //  • VENCEU sem decisão → idem: a IA retoma e oferece uma proposta nova.
 // Só mexe em conversa que ainda está com a IA (atendente BOT/vazio, fluxo não bloqueado).
@@ -29,7 +30,13 @@ async function atendimentoDo(db, ws, telefone) {
   return (data || []).find((a) => semPais(a.numero).slice(0, 2) === n.slice(0, 2)) || null;
 }
 
-const comIA = (at) => at && !at.bloqueado_fluxo && (!at.atendente || at.atendente === 'BOT');
+// A roleta pode pôr o e-mail do vendedor já na entrada (com o robô ainda ativo): vale o bloqueio do fluxo.
+const comIA = (at) => at && !at.bloqueado_fluxo;
+async function vendedorDaRoleta(ctx, ws, fila) {
+  if (typeof ctx.distribuirViaRoleta !== 'function') return null;
+  try { return (await ctx.distribuirViaRoleta(ws, fila || '')) || (fila ? await ctx.distribuirViaRoleta(ws, '') : null) || null; }
+  catch (e) { console.error('[RevisionalIA eventos] roleta:', e.message); return null; }
+}
 
 /** Acorda a IA na conversa com um aviso "[sistema] ...". */
 async function acordar(ctx, ws, at, aviso, nomeCliente) {
@@ -80,10 +87,11 @@ module.exports = async function eventosRevisionalIA(ctx) {
       const at = await atendimentoDo(db, p.workspace_id, p.cliente_telefone);
       if (!at) continue;
       if (!comIA(at)) {
-        // Aceitou mas a conversa ficou parada com o robô bloqueado: vai para Aguardando mesmo assim.
-        if (evento === 'aceita' && at.atendente === 'BOT') {
-          await db.from('atendimentos').update({ status: 'pendente', atendente: null }).eq('id', at.id);
-          console.log(`[RevisionalIA eventos] ${p.numero} aceita → Aguardando (${at.numero})`);
+        // Aceitou mas a conversa ficou parada com o robô bloqueado e sem vendedor: roleta (ou Aguardando).
+        if (evento === 'aceita' && (!at.atendente || at.atendente === 'BOT')) {
+          const vendedor = await vendedorDaRoleta(ctx, p.workspace_id, at.fila);
+          await db.from('atendimentos').update({ status: 'pendente', atendente: vendedor || null }).eq('id', at.id);
+          console.log(`[RevisionalIA eventos] ${p.numero} aceita → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'} (${at.numero})`);
         }
         continue;
       }

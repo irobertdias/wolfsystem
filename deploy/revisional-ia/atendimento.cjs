@@ -202,15 +202,27 @@ async function guardarNaPasta(ctx, ws, propostaId, nomeDoc, arquivos, s) {
   } catch (e) { console.error('[RevisionalIA] pasta da venda:', e.message); return 0; }
 }
 
-/** Lead qualificado: aba "Aguardando" do Atendimento = status pendente e sem atendente (nem BOT). */
+/**
+ * Lead qualificado → vendedor pela ROLETA de distribuição do workspace.
+ * Já tem vendedor (roleta na entrada) → mantém. Roleta respeita fila e ninguém da fila está nela
+ * → sorteia entre todos da roleta. Sem roleta / fora do horário → "Aguardando" (pendente, sem atendente).
+ */
+async function vendedorDaRoleta(ctx, ws, fila) {
+  if (typeof ctx.distribuirViaRoleta !== 'function') return null;
+  try { return (await ctx.distribuirViaRoleta(ws, fila || '')) || (fila ? await ctx.distribuirViaRoleta(ws, '') : null) || null; }
+  catch (e) { console.error('[RevisionalIA] roleta:', e.message); return null; }
+}
 async function paraAguardando(ctx, meta, fila) {
   try {
-    const { data: at } = await ctx.supabase.from('atendimentos').select('id').eq('workspace_id', meta.workspaceId).eq('numero', meta.numero).eq('canal_id', meta.canalId)
+    const { data: at } = await ctx.supabase.from('atendimentos').select('id,atendente').eq('workspace_id', meta.workspaceId).eq('numero', meta.numero).eq('canal_id', meta.canalId)
       .in('status', ['pendente', 'aberto', 'em_atendimento']).order('created_at', { ascending: false }).limit(1).maybeSingle();
-    if (!at?.id) { console.warn('[RevisionalIA] aguardando: atendimento não encontrado', meta.numero); return; }
-    const { error } = await ctx.supabase.from('atendimentos').update({ bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, status: 'pendente', atendente: null, ...(fila ? { fila } : {}) }).eq('id', at.id);
+    if (!at?.id) { console.warn('[RevisionalIA] aguardando: atendimento não encontrado', meta.numero); return null; }
+    const jaTem = at.atendente && String(at.atendente).includes('@') ? at.atendente : null;
+    const vendedor = jaTem || await vendedorDaRoleta(ctx, meta.workspaceId, fila);
+    const { error } = await ctx.supabase.from('atendimentos').update({ bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, status: 'pendente', atendente: vendedor || null, ...(fila ? { fila } : {}) }).eq('id', at.id);
     if (error) console.error('[RevisionalIA] aguardando:', error.message);
-  } catch (e) { console.error('[RevisionalIA] aguardando:', e.message); }
+    return vendedor;
+  } catch (e) { console.error('[RevisionalIA] aguardando:', e.message); return null; }
 }
 
 module.exports = function criar({ ctx, log, previous }) {
@@ -402,8 +414,8 @@ module.exports = function criar({ ctx, log, previous }) {
         const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
         s.qualificado = { motivo: String(saida.humano).slice(0, 200), resumo: String(saida.resumo || '').slice(0, 600), em: new Date().toISOString() };
         await salvar();
-        await paraAguardando(ctx, meta, fila);
-        log(meta.numero, `lead qualificado → Aguardando (${fila || 'sem fila'}): ${s.qualificado.motivo} | ${s.qualificado.resumo}`);
+        const vendedor = await paraAguardando(ctx, meta, fila);
+        log(meta.numero, `lead qualificado → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'} (${fila || 'sem fila'}): ${s.qualificado.motivo} | ${s.qualificado.resumo}`);
         return { parar: true };
       }
       if (saida.desqualificado) {
