@@ -90,6 +90,8 @@ export type ResultadoImovel = {
   taxa_contratada_mensal: number | null;
   taxa_media_mensal: number | null;
   vezes_media: number | null;
+  /** Juros pagos acima da taxa média do Banco Central nas parcelas já pagas (base quando não há extrato). */
+  juros_acima_media?: number;
 };
 
 export type ResultadoVeiculo = {
@@ -266,19 +268,34 @@ export function calcularImovel(d: DadosImovel): ResultadoImovel {
   const media_total = r2(amortizacao_corrigida + juros_pagos);
   const diferenca_amortizacao = r2(amortizacao_corrigida - amortizado);
   const tarifas_questionaveis = r2((d.tarifa_adm + d.seguros) * pagas);
-  const diferenca_total = r2(diferenca_amortizacao + tarifas_questionaveis);
+  const taxa_contratada_mensal = d.taxa_anual > 0 ? r4(anualParaMensal(d.taxa_anual)) : null;
+  const taxa_media_mensal = d.taxa_media_mensal > 0 ? d.taxa_media_mensal : null;
+  // Juros pagos acima da média do Banco Central nas parcelas já pagas (saldo de cada mês × diferença de taxa).
+  let juros_acima_media = 0;
+  if (taxa_contratada_mensal && taxa_media_mensal && taxa_contratada_mensal > taxa_media_mensal && d.valor_financiado > 0 && d.prazo > 0) {
+    const ic = taxa_contratada_mensal / 100, im = taxa_media_mensal / 100;
+    const pmt = d.modalidade === "PRICE" ? parcelaPrice(d.valor_financiado, taxa_contratada_mensal, d.prazo) : 0;
+    let saldo = d.valor_financiado;
+    for (let k = 0; k < pagas && saldo > 0; k++) {
+      juros_acima_media += saldo * (ic - im);
+      saldo -= d.modalidade === "PRICE" ? pmt - saldo * ic : d.valor_financiado / d.prazo;
+    }
+    juros_acima_media = r2(Math.max(0, juros_acima_media));
+  }
+  // Sem extrato, saldo e amortização são estimados pela mesma conta e a diferença de amortização
+  // dá ~zero: aí a cobrança indevida é o juro pago acima da média (+ tarifas, se informadas).
+  const semExtrato = (d.estimados || []).some((x) => x === "saldo_devedor" || x === "amortizacao");
+  const diferenca_total = semExtrato ? r2(juros_acima_media + tarifas_questionaveis) : r2(diferenca_amortizacao + tarifas_questionaveis);
   const saldo_correto = r2(d.saldo_devedor - diferenca_total);
   const diferenca_parcela = r2(d.parcela_atual - parcela_corrigida);
   const restantes = Math.max(0, d.prazo - pagas);
   const economia_total = r2(diferenca_parcela * restantes);
-  const taxa_contratada_mensal = d.taxa_anual > 0 ? r4(anualParaMensal(d.taxa_anual)) : null;
-  const taxa_media_mensal = d.taxa_media_mensal > 0 ? d.taxa_media_mensal : null;
   const vezes_media = taxa_contratada_mensal && taxa_media_mensal ? Math.round((taxa_contratada_mensal / taxa_media_mensal) * 100) / 100 : null;
   return {
     parcela_corrigida, amortizado, amortizacao_corrigida, juros_pagos, media_total,
     diferenca_amortizacao, tarifas_questionaveis, diferenca_total, saldo_correto,
     diferenca_parcela, economia_total, restantes,
-    taxa_contratada_mensal, taxa_media_mensal, vezes_media,
+    taxa_contratada_mensal, taxa_media_mensal, vezes_media, juros_acima_media,
   };
 }
 

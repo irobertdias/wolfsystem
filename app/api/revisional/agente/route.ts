@@ -99,10 +99,19 @@ function completarFaltantes(tipo: TipoRevisional, b: any, bruto: Record<string, 
     est.push("prazo");
   }
   const prazo = n(bruto.prazo);
+  // Imóvel sem taxa: sai dos números do cliente (SAC: parcela = amortização + saldo × juros).
+  let iImplicita = 0;
+  if (tipo === "imovel" && !(n(b.taxa_mensal) > 0) && !(n(b.taxa_anual) > 0) && n(b.parcela_atual) > 0 && n(b.valor_financiado) > 0 && prazo > 0) {
+    const amort = n(b.valor_financiado) / prazo;
+    const pagas = Number.isFinite(Number(bruto.pagas)) ? n(bruto.pagas) : 0;
+    const saldo = n(b.valor_financiado) - amort * pagas;
+    const i = saldo > 0 ? (n(b.parcela_atual) - amort - n(b.seguros) - n(b.tarifa_adm)) / saldo : 0;
+    if (i > 0.002 && i < 0.05) iImplicita = i;
+  }
   const iMensal = n(b.taxa_mensal) > 0 ? n(b.taxa_mensal) / 100
     : n(b.taxa_anual) > 0 ? Math.pow(1 + n(b.taxa_anual) / 100, 1 / 12) - 1
-    : (mediaMensal / 100) * FATOR_TAXA[tipo];
-  if (tipo === "imovel" && !(n(bruto.taxa_anual) > 0) && iMensal > 0) { bruto.taxa_anual = (Math.pow(1 + iMensal, 12) - 1) * 100; est.push("taxa_do_contrato"); }
+    : iImplicita || (mediaMensal / 100) * FATOR_TAXA[tipo];
+  if (tipo === "imovel" && !(n(bruto.taxa_anual) > 0) && iMensal > 0) { bruto.taxa_anual = (Math.pow(1 + iMensal, 12) - 1) * 100; est.push(iImplicita ? "taxa_do_contrato_pela_parcela" : "taxa_do_contrato"); }
   const fatorPrice = iMensal > 0 ? (1 - Math.pow(1 + iMensal, -prazo)) / iMensal : prazo;
   if (!(n(b.valor_financiado) > 0) && n(b.parcela_atual) > 0) { bruto.valor_financiado = Math.round(n(b.parcela_atual) * fatorPrice * 100) / 100; est.push("valor_financiado"); }
   if (!(n(b.parcela_atual) > 0) && n(b.valor_financiado) > 0) { bruto.parcela_atual = Math.round((n(b.valor_financiado) / fatorPrice) * 100) / 100; est.push("parcela_atual"); }
@@ -118,6 +127,7 @@ function resumir(tipo: TipoRevisional, dados: DadosImovel | DadosVeiculo, tx: Aw
       ia: {
         tipo: "financiamento imobiliário", banco: d.banco, parcela_atual: brl(d.parcela_atual), parcela_revisada: brl(r.parcela_corrigida),
         reducao_por_mes: brl(r.diferenca_parcela), parcelas_restantes: r.restantes, economia_total: brl(r.economia_total),
+        cobrancas_indevidas_ja_pagas: brl(r.diferenca_total), juros_pagos_acima_da_media: brl(r.juros_acima_media || 0),
         saldo_devedor_hoje: brl(d.saldo_devedor), saldo_devedor_revisado: brl(r.saldo_correto),
         taxa_do_contrato: pct(r.taxa_contratada_mensal), taxa_media_banco_central: pct(r.taxa_media_mensal), referencia_bacen: tx?.referencia || null,
         vezes_acima_da_media: r.vezes_media, parcelas_pagas: d.pagas, pagas_estimadas_pela_data: pagasEstimadas,
