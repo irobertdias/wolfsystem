@@ -63,6 +63,8 @@ async function montar(b: any, ws: string) {
     quitacao: b.quitacao === true, modalidade_emprestimo: b.modalidade_emprestimo,
     taxa_anual: b.taxa_anual || (Number(b.taxa_mensal) > 0 ? (Math.pow(1 + Number(b.taxa_mensal) / 100, 12) - 1) * 100 : undefined),
     modalidade: b.sistema === "PRICE" ? "PRICE" : "SAC",
+    // imóvel: o demonstrativo de evolução traz a composição da última parcela
+    saldo_devedor: b.saldo_devedor, juros: b.juros, amortizacao: b.amortizacao, seguros: b.seguros, tarifa_adm: b.tarifa_adm,
   };
   let pagasEstimadas = false;
   if ((b.pagas === undefined || b.pagas === null || b.pagas === "") && b.data_contrato) {

@@ -30,6 +30,11 @@ const SCHEMA = {
     taxa_anual: { type: ['number', 'null'], description: 'taxa de juros ao ano em % (NÃO o CET)' },
     sistema: { type: ['string', 'null'], enum: ['SAC', 'PRICE', null] },
     valor_balao: { type: ['number', 'null'], description: 'parcela balão/residual no fim, se houver' },
+    saldo_devedor: { type: ['number', 'null'], description: 'imóvel/extrato: saldo devedor atual (depois da última parcela paga)' },
+    juros_parcela: { type: ['number', 'null'], description: 'imóvel/extrato: valor dos JUROS na última parcela paga' },
+    amortizacao_parcela: { type: ['number', 'null'], description: 'imóvel/extrato: valor da AMORTIZAÇÃO na última parcela paga' },
+    seguros_parcela: { type: ['number', 'null'], description: 'imóvel/extrato: seguros (MIP + DFI) na última parcela' },
+    tarifa_adm: { type: ['number', 'null'], description: 'imóvel/extrato: taxa/tarifa de administração na última parcela' },
     veiculo_modelo: str, veiculo_ano: str,
     observacoes: str,
   },
@@ -44,6 +49,7 @@ const INSTRUCOES = [
   'taxa_mensal e taxa_anual: a taxa de JUROS do contrato. Nunca use o CET (custo efetivo total).',
   'Num boleto/carnê, preencha parcela (valor do boleto, sem multa), parcela_numero e prazo (ex.: "13/48" → parcela_numero 13, prazo 48).',
   'data_contrato: AAAA-MM da emissão/assinatura do contrato.',
+  'DEMONSTRATIVO / EXTRATO DE EVOLUÇÃO do financiamento imobiliário (Caixa, Itaú, Bradesco, Santander, BB…): documento="extrato", tipo="imovel". Use a ÚLTIMA parcela paga da tabela: parcela (valor total pago), juros_parcela, amortizacao_parcela, seguros_parcela (MIP+DFI), tarifa_adm, saldo_devedor depois dela, e parcelas_pagas = número dessa parcela. Pegue também valor financiado, prazo, taxa de juros (nominal/efetiva ao ano), sistema (SAC/PRICE) e data do contrato do cabeçalho.',
   'Se não for contrato, carnê, boleto ou extrato de financiamento/empréstimo, documento="outro".',
 ].join('\n');
 
@@ -99,6 +105,11 @@ function conferir(l) {
   if (l.sistema) d.sistema = l.sistema;
   if (ok(l.valor_balao, 1, 5e7)) d.valor_balao = r2(l.valor_balao);
   if (/^\d{4}-\d{2}$/.test(String(l.data_contrato || ''))) d.data_contrato = l.data_contrato;
+  if (ok(l.saldo_devedor, 100, 5e7)) d.saldo_devedor = r2(l.saldo_devedor);
+  if (ok(l.juros_parcela, 0.01, 1e6)) d.juros = r2(l.juros_parcela);
+  if (ok(l.amortizacao_parcela, 0.01, 1e6)) d.amortizacao = r2(l.amortizacao_parcela);
+  if (ok(l.seguros_parcela, 0.01, 1e5)) d.seguros = r2(l.seguros_parcela);
+  if (ok(l.tarifa_adm, 0.01, 1e4)) d.tarifa_adm = r2(l.tarifa_adm);
   if (l.veiculo_modelo) d.modelo = String(l.veiculo_modelo).slice(0, 60);
   if (l.veiculo_ano) d.ano = String(l.veiculo_ano).replace(/\D/g, '').slice(0, 4);
   // boleto "13/48": já pagou 12 (a 13 é a que está pagando)
