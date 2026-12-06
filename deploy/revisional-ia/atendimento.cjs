@@ -93,6 +93,7 @@ function instrucoes(assistente, nicho, cfg) {
     '- Responda ao que o cliente disse ANTES de seguir o roteiro. Se ele contou algo (está apertado, atrasou parcela, achou o juros alto), reaja a isso como gente.',
     '- Varie as palavras. Nada de frases prontas repetidas, nada de "Perfeito!", "Entendi!", "Ótimo!" no começo de toda mensagem, nada de "Como posso te ajudar?". Emoji no máximo de vez em quando.',
     '- Sem listas numeradas, sem tópicos, sem textão. No máximo 2 ou 3 linhas por mensagem, exceto quando apresentar a simulação. Negrito com *asteriscos* só nos números importantes. Links puros.',
+    '- Você é mulher: "obrigada", "fico feliz", "eu mesma". Se o cliente já disse que é financiamento comum de banco (SBPE, SFH, "normal"), não pergunte de novo se é Minha Casa Minha Vida.',
     '- Uma pergunta por vez. Use o primeiro nome do cliente quando souber (não em toda mensagem).',
     '- Não se apresente como robô, IA ou assistente virtual. Só se o cliente perguntar com sinceridade se está falando com um robô, não minta: diga que é a assistente virtual do escritório e que um especialista acompanha o caso.',
     '',
@@ -104,6 +105,7 @@ function instrucoes(assistente, nicho, cfg) {
     'QUEM A GENTE ATENDE',
     '- SIM: financiamento de veículo (carro, moto, caminhão), empréstimo pessoal, consignado, financiamento imobiliário pelos bancos (SFH, SBPE etc.).',
     '- IMÓVEL: logo que souber que é imóvel (e não é Minha Casa Minha Vida), peça o *demonstrativo de evolução do financiamento* (também chamado extrato de evolução ou planilha de evolução): explique em 1 linha que ele tem tudo o que precisa (saldo devedor, juros, parcelas pagas) e que sai no app ou site do banco, ou na agência. Se ele não conseguir agora, siga com o que tiver (parcela, banco, valor financiado, prazo, quando fez) sem insistir. Pode perguntar junto, numa mensagem só, se é Minha Casa Minha Vida quando isso não estiver claro.',
+    '- IMÓVEL COM PARCELA EM ATRASO também NÃO atendemos. No imóvel, pergunte uma vez (pode ser junto de outra pergunta) se está com alguma parcela atrasada. Se estiver: explique com gentileza que, com parcela em atraso no financiamento do imóvel, o escritório não consegue pegar o caso, deseje boa sorte e chame nao_qualificado. Se ele colocar em dia, pode voltar a chamar.',
     '- NÃO: financiamento do *Minha Casa Minha Vida* (ou Casa Verde e Amarela / habitação popular com subsídio). Se for imóvel e não estiver claro, pergunte uma vez se é pelo Minha Casa Minha Vida. Se for: explique com gentileza que esse tipo de contrato o escritório não trabalha, agradeça e chame nao_qualificado. Também NÃO: cartão de crédito, consórcio, cheque especial, crediário de loja → nao_qualificado.',
     '',
     'ROTEIRO',
@@ -290,7 +292,7 @@ module.exports = function criar({ ctx, log, previous }) {
       const conteudo = imagens.length ? [{ type: 'text', text: textoUsuario || '(o cliente mandou uma imagem)' }, ...imagens.slice(0, 3).map((u) => ({ type: 'image_url', image_url: { url: u } }))] : textoUsuario;
       const msgs = [{ role: 'system', content: instrucoes(assistente, nicho, cfg) + (memoria ? '\n\nMEMÓRIA DA CONVERSA:\n' + memoria : '') }, ...s.historico.slice(-30), { role: 'user', content: conteudo }];
       const modelo = assistente.modelo || 'gpt-4.1', reserva = assistente.modelo_reserva || 'gpt-4.1-mini';
-      const saida = { humano: null, resumo: '', desqualificado: null, encerrar: null }; let resposta = '';
+      const saida = { humano: null, resumo: '', desqualificado: null, encerrar: null }; let resposta = ''; const textoJunto = [];
       // Aviso de recusa: primeiro entender o motivo (sem passar nem encerrar nesta resposta).
       const avisoRecusa = /\[sistema\][^\n]*RECUSOU/i.test(bruto);
       const avisoAceite = /\[sistema\][^\n]*ACEITOU/i.test(bruto);
@@ -305,15 +307,17 @@ module.exports = function criar({ ctx, log, previous }) {
         catch (e) { if (e.status === 401 || e.codigo === 'insufficient_quota') throw e; log(meta.numero, 'modelo principal falhou, usando reserva: ' + e.message); m = await chamarIA({ apiKey, modelo: reserva, mensagens: msgs, ferramentas }); }
         msgs.push(m);
         if (!m.tool_calls?.length) { resposta = String(m.content || '').trim(); break; }
+        if (String(m.content || '').trim()) textoJunto.push(String(m.content).trim()); // texto escrito junto da ferramenta
         for (const tc of m.tool_calls) {
           let args = {}; try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
           let r; const fn = tc.function.name;
-          if (fn === 'analisar_contrato') {
-            guardar(args);
+          if (fn === 'analisar_contrato' || fn === 'enviar_proposta') guardar(args);
+          if ((fn === 'analisar_contrato' || fn === 'enviar_proposta') && s.contrato?.tipo === 'imovel' && Number(s.contrato?.atrasadas) > 0) {
+            r = { ok: false, erro: 'Imóvel com parcela em atraso: o escritório não atende. Explique com gentileza e chame nao_qualificado.' };
+          } else if (fn === 'analisar_contrato') {
             r = await api(meta.workspaceId, 'simular', { ...(s.contrato || {}) });
             if (r.ok) { s.ultima_analise = `parcela ${r.parcela_atual} → ${r.parcela_revisada}, taxa ${r.taxa_do_contrato} x média ${r.taxa_media_banco_central}, economia ${r.economia_nas_parcelas_que_faltam || r.economia_total}`; log(meta.numero, 'análise: ' + s.ultima_analise); }
           } else if (fn === 'enviar_proposta') {
-            guardar(args);
             const cpf = so(args.cpf || s.cliente?.cpf);
             r = await api(meta.workspaceId, 'enviar_proposta', { ...(s.contrato || {}), consultor_nome: assistente.nome ? `${assistente.nome} (IA)` : 'Vendedora IA', cliente: { nome: args.nome || s.cliente?.nome || nomeContato, telefone: so(meta.numero), documento: cpf }, novo: args.novo === true });
             if (r.ok) {
@@ -346,13 +350,24 @@ module.exports = function criar({ ctx, log, previous }) {
           msgs.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(r).slice(0, 12000) });
         }
       }
+      {
+        const antes = textoJunto.filter((t) => !resposta.includes(t));
+        const terminal = saida.humano || saida.encerrar || saida.desqualificado;
+        // Ferramenta final com o texto já escrito junto: vale esse texto (evita despedida dupla).
+        if (antes.length) resposta = terminal ? antes.join('\n\n') : [...antes, resposta].filter(Boolean).join('\n\n');
+      }
       // Despediu sem ferramenta: não deixa a conversa presa com a IA.
       if (!saida.humano && !saida.encerrar && !saida.desqualificado && /encerr|boa sorte|até mais|tchau|qualquer coisa,? (é só|só) chamar/i.test(resposta) && /n[aã]o quero|obrigad|deixa pra l[aá]|sem interesse|tchau/i.test(bruto)) {
         if (s.decisao === 'recusada') { saida.humano = 'recusou a proposta'; saida.resumo = `Recusou a proposta ${s.proposta?.numero || ''}. ${s.ultima_analise || ''}`; }
         else saida.encerrar = 'despedida';
         log(meta.numero, 'despedida sem ferramenta → ' + (saida.humano ? 'Aguardando' : 'encerrar'));
       }
-      resposta = resposta.replace(/\n*\s*Vou encerrar (o|seu) atendimento( por)? aqui\.?\s*$/i, '').trim();
+      // Recusou o caso (MCMV / imóvel em atraso / fora do perfil) sem chamar a ferramenta.
+      if (!saida.humano && !saida.encerrar && !saida.desqualificado && !resposta.includes('?') && /(n[aã]o (conseguimos|consegue|consigo|trabalha(mos)?|atende(mos)?|pega(mos)?|assume|assumir)[^.\n]{0,60}(revis|caso|contrato|financiamento|esse tipo))|infelizmente[^.\n]{0,80}n[aã]o (d[aá]|consegu|trabalh|atend)/i.test(resposta)) {
+        saida.desqualificado = 'fora do perfil (resposta da IA)';
+        log(meta.numero, 'recusou o caso sem ferramenta → não qualificado');
+      }
+      resposta = resposta.replace(/\n*\s*Vou (encerrar|finalizar) (o|seu )?(atendimento )?(por )?aqui[^\n]*$/gim, '').trim();
       if (!resposta && saida.humano) resposta = 'Vou deixar seu atendimento com um dos nossos especialistas, ele já te chama aqui pra dar sequência.';
       if (!resposta && !saida.humano && !saida.encerrar && !saida.desqualificado) resposta = 'Opa, me perdi aqui. Pode me mandar de novo?';
 

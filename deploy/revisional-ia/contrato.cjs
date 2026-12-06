@@ -35,6 +35,7 @@ const SCHEMA = {
     amortizacao_parcela: { type: ['number', 'null'], description: 'imóvel/extrato: valor da AMORTIZAÇÃO na última parcela paga' },
     seguros_parcela: { type: ['number', 'null'], description: 'imóvel/extrato: seguros (MIP + DFI) na última parcela' },
     tarifa_adm: { type: ['number', 'null'], description: 'imóvel/extrato: taxa/tarifa de administração na última parcela' },
+    parcelas_em_atraso: { type: ['number', 'null'], description: 'extrato/boleto: quantas parcelas aparecem vencidas e não pagas (em atraso); 0 se todas em dia; null se não dá para saber' },
     veiculo_modelo: str, veiculo_ano: str,
     observacoes: str,
   },
@@ -110,6 +111,7 @@ function conferir(l) {
   if (ok(l.amortizacao_parcela, 0.01, 1e6)) d.amortizacao = r2(l.amortizacao_parcela);
   if (ok(l.seguros_parcela, 0.01, 1e5)) d.seguros = r2(l.seguros_parcela);
   if (ok(l.tarifa_adm, 0.01, 1e4)) d.tarifa_adm = r2(l.tarifa_adm);
+  if (ok(l.parcelas_em_atraso, 0, 480)) d.atrasadas = Math.round(l.parcelas_em_atraso);
   if (l.veiculo_modelo) d.modelo = String(l.veiculo_modelo).slice(0, 60);
   if (l.veiculo_ano) d.ano = String(l.veiculo_ano).replace(/\D/g, '').slice(0, 4);
   // boleto "13/48": já pagou 12 (a 13 é a que está pagando)
