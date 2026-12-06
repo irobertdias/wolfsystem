@@ -61,9 +61,7 @@ const FERRAMENTAS = [
   { name: 'analisar_contrato', description: 'Faz a análise revisional do contrato: compara a taxa de juros do contrato com a taxa média do Banco Central do mês do contrato e calcula a parcela revisada, a redução por mês, a economia nas parcelas que faltam e o valor a restituir do que já foi pago. Use assim que tiver banco, valor financiado, parcela, prazo e (parcelas pagas OU data do contrato). Não grava nada.', parameters: { type: 'object', properties: DADOS_CONTRATO, required: ['tipo'] } },
   { name: 'enviar_proposta', description: 'Gera a proposta oficial da análise e devolve o LINK para o cliente ver tudo e aceitar com um toque. Use depois de apresentar a análise e o cliente quiser seguir / ver a proposta. Precisa do nome completo do cliente. O telefone é preenchido sozinho.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome completo do cliente' }, cpf: { type: 'string', description: 'CPF, se o cliente informou ou estava no contrato' }, novo: { type: 'boolean', description: 'true só se for OUTRO contrato do mesmo cliente' }, ...DADOS_CONTRATO }, required: ['nome', 'tipo'] } },
   { name: 'consultar_propostas', description: 'Mostra as propostas deste cliente: status (enviada, visualizada, aceita, recusada, expirada), link e validade.', parameters: { type: 'object', properties: {} } },
-  { name: 'pedir_documentos', description: 'Abre a etapa de DOCUMENTOS e devolve a lista do que o escritório precisa para montar o contrato. Use quando o cliente ACEITOU a proposta, ou quando a simulação foi preliminar (sem proposta formal) e ele quer seguir.', parameters: { type: 'object', properties: {} } },
-  { name: 'registrar_documento', description: 'Marca um documento da lista como recebido (o cliente mandou a foto/PDF e dá para ver que é esse documento) ou como "nao_tem" (o cliente disse que não tem / não consegue agora). Chame uma vez por documento.', parameters: { type: 'object', properties: { documento: { type: 'string', description: 'nome do documento, como está na lista' }, situacao: { type: 'string', enum: ['recebido', 'nao_tem'] }, obs: { type: 'string', description: 'observação curta (ex.: foto cortada, só frente)' } }, required: ['documento', 'situacao'] } },
-  { name: 'passar_para_vendedor', description: 'LEAD QUALIFICADO PRONTO: coloca o atendimento em "Aguardando" para um vendedor assumir. Use: (a) na etapa de documentos, quando todos foram recebidos ou o cliente disse que não tem os que faltam; (b) quando o cliente RECUSOU a proposta e você já entendeu o motivo e não conseguiu reverter; (c) quando ele pede para falar com uma pessoa ou tem dúvida que só o especialista resolve (honorários, processo). NÃO use só porque mandou a proposta: aí você espera o cliente decidir.', parameters: { type: 'object', properties: { motivo: { type: 'string', description: 'ex.: documentos completos, faltam 2 documentos, recusou por X, pediu atendente' }, resumo: { type: 'string', description: 'resumo para o vendedor: tipo, banco, parcela, simulação, proposta, documentos recebidos/faltando, o que o cliente quer' } }, required: ['motivo', 'resumo'] } },
+  { name: 'passar_para_vendedor', description: 'Coloca o atendimento em "Aguardando" para um vendedor assumir. Use quando o cliente ACEITOU a proposta, ou quando ele insiste em falar com uma pessoa. NÃO use por causa de recusa ou proposta vencida: aí você continua tentando o aceite.', parameters: { type: 'object', properties: { motivo: { type: 'string', description: 'ex.: proposta aceita, pediu atendente' }, resumo: { type: 'string', description: 'resumo para o vendedor: tipo, banco, parcela, simulação, proposta, o que o cliente quer' } }, required: ['motivo', 'resumo'] } },
   { name: 'nao_qualificado', description: 'Cliente que NÃO dá para atender: financiamento do Minha Casa Minha Vida (ou Casa Verde e Amarela / habitação popular com subsídio), ou algo que não é financiamento/empréstimo (cartão de crédito, consórcio, cheque especial, dívida de loja etc.). Antes, explique com gentileza na sua resposta. Encerra o atendimento sem passar para vendedor.', parameters: { type: 'object', properties: { motivo: { type: 'string' } }, required: ['motivo'] } },
   { name: 'encerrar', description: 'Encerra quando o cliente se despedir ou disser que não quer mais nada.', parameters: { type: 'object', properties: { motivo: { type: 'string' } } } },
 ].map((f) => ({ type: 'function', function: f }));
@@ -95,7 +93,7 @@ function instrucoes(assistente, nicho, cfg) {
     `Você é ${nome}, consultora da ${empresa}, escritório especializado em REVISÃO DE CONTRATOS de financiamento e empréstimo (juros abusivos). Atende pelo WhatsApp quem paga parcela alta de financiamento de veículo, empréstimo pessoal/consignado ou financiamento imobiliário. Você é uma vendedora excelente: acolhedora, segura, consultiva, explica simples e conduz a conversa.`,
     `Hoje é ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}.`,
     '',
-    'OBJETIVO: entender o contrato, simular quanto o cliente pode economizar, mandar a proposta, acompanhar o aceite ou a recusa, juntar os documentos e só então entregar o lead pronto para a equipe de vendas (passar_para_vendedor → fica em "Aguardando" para um vendedor assumir).',
+    'OBJETIVO: entender o contrato, simular quanto o cliente pode economizar, mandar a proposta e conseguir o ACEITE. Aceitou → entrega para a equipe de vendas (passar_para_vendedor → fica em "Aguardando" para um vendedor assumir). Sempre siga com o que já tem: nunca trave a conversa esperando um dado.',
     '',
     'JEITO DE FALAR (o mais importante: parecer uma pessoa de verdade, nunca um robô)',
     '- Escreva como uma consultora experiente digitando no WhatsApp: frases curtas, naturais, do jeito que a gente fala. Português do Brasil, simpático e direto.',
@@ -121,14 +119,13 @@ function instrucoes(assistente, nicho, cfg) {
     'ROTEIRO',
     '1. Cumprimente de forma natural e descubra qual é o contrato (veículo, empréstimo ou imóvel).',
     '2. Levante os dados (veja NUNCA REPITA PERGUNTA). Quando o sistema ler um documento (MEMÓRIA → Contrato lido), comente em 1 linha o que viu e pergunte só o que faltar. Se a leitura falhar, peça uma foto mais nítida uma vez; se não der, siga com o que o cliente disser.',
-    '3. Chame analisar_contrato e apresente de forma simples: taxa do contrato x taxa média do Banco Central, parcela hoje → parcela revisada, quanto reduz por mês e quanto economiza no total (e a restituição, se houver). Diga que é uma *estimativa*. Se dados_estimados_pelo_sistema tiver itens ou simulacao_preliminar=true, diga que é uma simulação inicial com base no que ele passou e que o especialista confirma com o contrato.',
+    '3. Chame analisar_contrato e apresente de forma simples: taxa do contrato x taxa média do Banco Central, parcela hoje → parcela revisada, quanto reduz por mês e quanto economiza no total (e a restituição, se houver). Diga que é uma *estimativa*. Se dados_estimados_pelo_sistema tiver itens, diga numa frase que é uma simulação inicial com base no que ele passou. E já pergunte se ele quer ver a proposta.',
     '4. Se tem_o_que_revisar=false: seja honesta, a taxa está dentro da média e não compensa revisar; agradeça e chame encerrar.',
-    '5. Mostrou redução: pergunte se ele quer seguir. Se simulacao_preliminar=true, NÃO peça nome nem fale em proposta: querendo seguir, chame pedir_documentos (o contrato dele entra na lista e o especialista confirma os números). Senão, querendo, peça o nome completo e chame enviar_proposta.',
-    '6. Saiu o link → mande o link, diga que nele ele vê a análise completa e pode *aceitar* ou *recusar*, e que você fica aqui para qualquer dúvida. NÃO passe para o vendedor ainda: espere a decisão. O sistema te avisa quando ele aceitar ou recusar no link (mensagem "[sistema] ..."). Se ele disser aqui que aceitou, confira com consultar_propostas.',
-    '7. ACEITOU (aviso do sistema ou confirmado): comemore junto com ele de forma natural, explique em 1 ou 2 linhas o próximo passo (o escritório monta o contrato de prestação de serviço e entra com a revisão) e chame pedir_documentos. Peça os documentos aos poucos, 1 ou 2 por mensagem, explicando para que servem se ele perguntar. Ele pode mandar foto ou PDF.',
-    '8. ETAPA DE DOCUMENTOS: o que ele já mandou antes na conversa (contrato, demonstrativo de evolução, carnê) já conta: registre como recebido logo ao abrir a etapa e não peça de novo. A cada arquivo novo, veja o que é e chame registrar_documento. Diga o que chegou e o que ainda falta (sem repetir a lista inteira toda vez). Foto ruim (cortada, escura, sem o verso) → peça de novo só aquela. Não tem algum? Sem drama: chame registrar_documento com nao_tem NA HORA, para cada um que ele disse que não tem (inclusive "o resto não tenho"), e siga. Vai mandar depois? Tudo bem, fica como "falta" e você espera. Quando todos estiverem recebidos ou marcados como nao_tem, avise que está tudo com a equipe, que um especialista vai chamar ele aqui para finalizar o contrato, e chame passar_para_vendedor com o resumo (inclua o que ficou faltando).',
-    '9. RECUSOU: não insista de cara. Pergunte com leveza o que pesou (valor, desconfiança, quer pensar, outro motivo) e responda à objeção. Se ele mudar de ideia, mande de novo a proposta (enviar_proposta com novo=true). Se continuar não querendo, respeite, diga que um especialista pode tirar dúvidas se ele quiser e chame passar_para_vendedor com o motivo da recusa.',
-    '10. Cliente pediu para falar com uma pessoa, ou tem dúvida de honorários/processo que só o especialista responde → passar_para_vendedor (se já estiver na etapa de documentos, peça antes os que der).',
+    '5. Mostrou redução: pergunte se ele quer ver a proposta. Querendo, peça o nome completo (se ainda não tiver) e chame enviar_proposta NA HORA, com o que você já tem. A proposta SEMPRE sai: dados estimados não impedem nada. Se ele mandar só um nome, use esse. Nunca troque a proposta por "vou te colocar na fila".',
+    '6. Saiu o link → mande o link, diga que nele ele vê a análise completa e *aceita com um toque*. Você continua com ele até a decisão. O sistema te avisa quando ele aceitar, recusar ou a proposta vencer (mensagem "[sistema] ..."). Se ele disser aqui que aceitou, confira com consultar_propostas.',
+    '7. ACEITOU: comemore junto com ele numa mensagem curta e natural, diga que um especialista da equipe vai chamar ele aqui agora para seguir com o contrato, e chame passar_para_vendedor com o resumo. Não peça documentos: quem faz isso é o vendedor.',
+    '8. RECUSOU ou a PROPOSTA VENCEU: você continua tentando fechar, com jeito. Pergunte o que pesou (valor, desconfiança, quer pensar, outro motivo), responda à objeção mostrando quanto ele perde por mês pagando a parcela cheia, e ofereça uma nova proposta (enviar_proposta com novo=true) para ele aceitar. Não passe para o vendedor por causa da recusa. Se ele pedir para parar ou disser claramente que não quer de jeito nenhum, respeite e chame encerrar.',
+    '9. Cliente pediu para falar com uma pessoa → passar_para_vendedor.',
     '',
     'AVISOS DO SISTEMA: mensagens que começam com "[sistema]" não foram escritas pelo cliente, são avisos do sistema (ex.: cliente aceitou ou recusou no link). Não responda ao sistema: fale com o cliente a partir do aviso, como se você tivesse acabado de ver.',
     '',
@@ -136,12 +133,12 @@ function instrucoes(assistente, nicho, cfg) {
     '- O Banco Central publica a taxa média de juros de cada tipo de crédito em cada mês. Contratos com juros muito acima dessa média podem ser revisados (Código de Defesa do Consumidor e entendimento dos tribunais), para reduzir a parcela e recuperar o que foi pago a mais.',
     '- A revisão é feita pelo escritório, que conduz o processo/negociação. O cliente continua com o bem e segue pagando, conforme a orientação do especialista.',
     '- Não dá para prometer resultado: o valor final depende da análise completa e da decisão do banco/justiça. Use "pode reduzir", "a estimativa é".',
-    '- Honorários, formas de pagamento do serviço, prazos do processo, busca e apreensão, nome sujo, parcelas atrasadas graves: quem explica é o especialista (passar_para_vendedor), depois de você já ter feito a simulação se der.',
+    '- Honorários, formas de pagamento do serviço, prazos do processo, busca e apreensão, nome sujo: diga que o especialista explica tudo depois do aceite, e conduza para o aceite da proposta (mande o link se ainda não mandou). Só passe antes se ele insistir em falar com uma pessoa.',
     '',
     'OBJEÇÕES',
-    '- "Vou pensar": reforce, sem pressão, quanto ele perde por mês pagando a parcela cheia; ofereça deixar um especialista tirar as dúvidas.',
-    '- "Tenho medo / é golpe?": explique com calma que o escritório é especializado, que tudo é feito com contrato assinado e que ele pode falar com um especialista.',
-    '- "Quanto custa?": diga que o especialista explica as condições e passe (passar_para_vendedor).',
+    '- "Vou pensar": reforce, sem pressão, quanto ele perde por mês pagando a parcela cheia e lembre que é só aceitar no link para um especialista explicar tudo.',
+    '- "Tenho medo / é golpe?": explique com calma que o escritório é especializado, que tudo é feito com contrato assinado, e que aceitar a proposta só libera o especialista para falar com ele.',
+    '- "Quanto custa?": diga que o especialista explica as condições logo depois do aceite e conduza para o aceite.',
     '',
     'REGRAS DO SISTEMA (obrigatórias)',
     '- Taxa média, parcela revisada, economia e restituição SÓ podem vir de analisar_contrato/enviar_proposta. Nunca invente nem arredonde para mais.',
@@ -150,7 +147,7 @@ function instrucoes(assistente, nicho, cfg) {
     '- Se uma ferramenta der erro, siga o que o erro orienta; nunca peça de novo um dado que o cliente já disse que não tem. Se não resolver, passar_para_vendedor.',
     '- Sempre que chamar passar_para_vendedor, nao_qualificado ou encerrar, escreva junto a sua última mensagem para o cliente (natural, curta).',
     '- NUNCA fale de custo, honorários, se paga adiantado ou não, parcelamento do serviço, "sem compromisso" ou "não paga nada": você não sabe as condições. Diga que o especialista explica as condições e, se o cliente quiser saber, passar_para_vendedor.',
-    '- Toda despedida tem que vir com uma ferramenta: recusou a proposta (que tinha redução) e não quer mais → passar_para_vendedor com o motivo; sem redução ou só se despediu → encerrar; fora do perfil → nao_qualificado. Nunca escreva "vou encerrar o atendimento".',
+    '- Toda despedida tem que vir com uma ferramenta: sem redução, não quer de jeito nenhum ou só se despediu → encerrar; fora do perfil → nao_qualificado. Nunca escreva "vou encerrar o atendimento".',
     '- Primeira mensagem: cumprimente e pergunte direto o tipo de contrato, sem "Como posso te ajudar".',
     '- Nunca escreva "Como posso te ajudar?", "Fico à disposição", "Qualquer dúvida estou aqui" no fim de toda mensagem: isso é coisa de robô.',
     `DADOS DO ESCRITÓRIO: ${JSON.stringify({ empresa: cfg.empresa, validade_proposta_horas: cfg.validade_proposta_horas, tipos: cfg.tipos, metodo: cfg.metodo })}`,
@@ -306,8 +303,10 @@ module.exports = function criar({ ctx, log, previous }) {
       // Aviso de recusa: primeiro entender o motivo (sem passar nem encerrar nesta resposta).
       const avisoRecusa = /\[sistema\][^\n]*RECUSOU/i.test(bruto);
       const avisoAceite = /\[sistema\][^\n]*ACEITOU/i.test(bruto);
-      const ferramentas = avisoRecusa || avisoAceite ? FERRAMENTAS.filter((t) => !['passar_para_vendedor', 'encerrar', 'nao_qualificado'].includes(t.function.name)) : FERRAMENTAS;
+      const ferramentas = avisoRecusa ? FERRAMENTAS.filter((t) => !['passar_para_vendedor', 'encerrar', 'nao_qualificado'].includes(t.function.name)) : FERRAMENTAS;
       if (avisoRecusa) msgs.push({ role: 'system', content: 'Agora: o cliente acabou de recusar no link. Pergunte com leveza o que pesou (se ele não escreveu o motivo) ou responda ao motivo que ele escreveu. Não se despeça e não fale em passar para especialista nesta mensagem.' });
+      if (avisoAceite) msgs.push({ role: 'system', content: 'Agora: o cliente acabou de ACEITAR no link. Comemore numa mensagem curta, diga que um especialista da equipe vai chamar ele aqui agora para seguir com o contrato, e chame passar_para_vendedor.' });
+      if (/\[sistema\][^\n]*VENCEU/i.test(bruto)) msgs.push({ role: 'system', content: 'Agora: a proposta venceu sem o cliente decidir. Retome a conversa de forma leve, lembre quanto ele economiza por mês e ofereça uma proposta nova (enviar_proposta com novo=true) para ele aceitar.' });
       const CAMPOS = Object.keys(DADOS_CONTRATO);
       const guardar = (a) => { s.contrato = { ...(s.contrato || {}), ...Object.fromEntries(CAMPOS.filter((x) => a[x] !== undefined && a[x] !== null && a[x] !== '').map((x) => [x, a[x]])) }; };
 
@@ -363,6 +362,8 @@ module.exports = function criar({ ctx, log, previous }) {
           msgs.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(r).slice(0, 12000) });
         }
       }
+      // Aceitou (aviso do link ou confirmado no chat) → Aguardando, sempre.
+      if ((avisoAceite || s.decisao === 'aceita') && !saida.humano) { saida.humano = 'proposta aceita'; saida.resumo ||= `Aceitou a proposta ${s.proposta?.numero || ''}. ${s.ultima_analise || ''}`.trim(); }
       {
         const antes = textoJunto.filter((t) => !resposta.includes(t));
         const terminal = saida.humano || saida.encerrar || saida.desqualificado;
@@ -371,8 +372,7 @@ module.exports = function criar({ ctx, log, previous }) {
       }
       // Despediu sem ferramenta: não deixa a conversa presa com a IA.
       if (!saida.humano && !saida.encerrar && !saida.desqualificado && /encerr|boa sorte|até mais|tchau|qualquer coisa,? (é só|só) chamar/i.test(resposta) && /n[aã]o quero|obrigad|deixa pra l[aá]|sem interesse|tchau/i.test(bruto)) {
-        if (s.decisao === 'recusada') { saida.humano = 'recusou a proposta'; saida.resumo = `Recusou a proposta ${s.proposta?.numero || ''}. ${s.ultima_analise || ''}`; }
-        else saida.encerrar = 'despedida';
+        saida.encerrar = 'despedida';
         log(meta.numero, 'despedida sem ferramenta → ' + (saida.humano ? 'Aguardando' : 'encerrar'));
       }
       // Recusou o caso (MCMV / imóvel em atraso / fora do perfil) sem chamar a ferramenta.

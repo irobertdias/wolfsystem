@@ -180,12 +180,10 @@ export async function POST(request: NextRequest) {
       const { resultado, ia: base } = resumir(m.tipo, m.dados, m.tx, m.pagasEstimadas);
       const ia = { ...base, dados_estimados_pelo_sistema: m.estimados, simulacao_preliminar: m.estimados.some((x) => ["valor_financiado", "parcela_atual", "taxa_do_contrato"].includes(x)) };
       if (acao === "simular") return NextResponse.json({ ok: true, ...ia });
-      if (ia.simulacao_preliminar) return NextResponse.json({ ok: false, erro: "Simulação feita com valores estimados: a proposta formal só sai com os números do contrato. Não peça de novo o que o cliente já disse que não tem: passe o lead para o vendedor (passar_para_vendedor) com o resumo da simulação." });
-
-      if (!ia.tem_o_que_revisar) return NextResponse.json({ ok: false, erro: "A análise não mostrou redução (a taxa do contrato está dentro da média do Banco Central). Não mande proposta: explique com honestidade e ofereça um especialista (chamar_humano)." });
+      // Proposta sai com o que tiver (valores estimados ficam marcados em dados.estimados_ia).
+      if (!ia.tem_o_que_revisar) return NextResponse.json({ ok: false, erro: "A análise não mostrou redução (a taxa do contrato está dentro da média do Banco Central). Não mande proposta: explique com honestidade e encerre." });
       const c = b.cliente || {};
-      const nome = String(c.nome || "").trim().slice(0, 160);
-      if (!nome || nome.split(/\s+/).length < 2) return NextResponse.json({ ok: false, erro: "Preciso do nome completo do cliente para a proposta." });
+      const nome = String(c.nome || "").trim().slice(0, 160) || "Cliente";
       const tel = so(c.telefone).slice(0, 15);
       if (tel.length < 10) return NextResponse.json({ ok: false, erro: "telefone do cliente obrigatório" });
       const doc = so(c.documento).slice(0, 14);
@@ -203,7 +201,7 @@ export async function POST(request: NextRequest) {
         workspace_id: ws, numero: novoNumero(), token, tipo: m.tipo,
         cliente_nome: nome, cliente_documento: doc.length === 11 || doc.length === 14 ? doc : "", cliente_telefone: tel,
         consultor_nome: String(b.consultor_nome || "Vendedora IA").slice(0, 120), consultor_email: dono,
-        dados: { ...m.dados, origem: "vendedora_ia" }, resultado,
+        dados: { ...m.dados, origem: "vendedora_ia", ...(m.estimados.length ? { estimados_ia: m.estimados } : {}) }, resultado,
         empresa: { nome: m.cfg.empresa_nome, cnpj: m.cfg.empresa_cnpj, whatsapp: m.cfg.whatsapp_contato },
         expira_em: expira,
       }).select("id,numero").single();
