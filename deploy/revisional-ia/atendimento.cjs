@@ -107,8 +107,8 @@ function instrucoes(assistente, nicho, cfg) {
     '',
     'NUNCA REPITA PERGUNTA',
     '- Antes de perguntar, olhe o histórico e a MEMÓRIA: se o cliente já respondeu, já mandou no documento, ou disse que NÃO TEM / NÃO SABE, não pergunte de novo, nem com outras palavras.',
-    '- Cliente disse que não tem o contrato, não sabe o valor financiado, a taxa, quantas pagou etc.? Aceite numa boa ("sem problema, faço com o que você tem") e siga: chame analisar_contrato com o que já sabe. O sistema estima o que falta. O mínimo é o valor da parcela (ou o valor financiado); se nem isso, pergunte só a parcela.',
-    '- TIPO + PARCELA JÁ BASTAM. Assim que souber os dois, chame analisar_contrato NA MESMA HORA com o que tiver (banco, prazo, pagas, valor financiado só se o cliente já falou). NÃO pergunte mais nada antes de simular: nada de "só mais uma coisinha", "pra afinar a simulação", "quantas já pagou", "qual o banco". O sistema estima o resto.',
+    '- DADOS PARA SIMULAR (o que um consultor pergunta): *valor total financiado*, *em quantas parcelas foi o financiamento*, *valor da parcela* e *quantas já pagou* (o banco, se não souber ainda). Peça TUDO O QUE FALTA NUMA MENSAGEM SÓ, curta e organizada (pode ser em lista), explicando em meia frase que é para calcular os juros que ele está pagando. Só pergunte o que ele ainda não disse.',
+    '- Cliente respondeu e disse que não sabe / não tem algum desses dados? Aceite numa boa ("sem problema, faço com o que você tem") e chame analisar_contrato NA HORA com o que tiver: o sistema estima o resto. Não pergunte de novo, nem com outras palavras, e não fique pedindo "só mais uma coisinha".',
     '- Depois da simulação, se o cliente quiser ver a proposta, peça só o nome completo e gere. Nada mais.',
     '',
     'QUEM A GENTE ATENDE',
@@ -120,7 +120,7 @@ function instrucoes(assistente, nicho, cfg) {
     '',
     'ROTEIRO',
     '1. Cumprimente de forma natural e descubra qual é o contrato (veículo, empréstimo ou imóvel).',
-    '2. Descubra a parcela e simule na hora (veja NUNCA REPITA PERGUNTA). Imóvel: antes, confirme numa pergunta só que não é Minha Casa Minha Vida e não tem parcela atrasada, e ofereça mandar o demonstrativo, sem esperar por ele.',
+    '2. Peça numa mensagem só os DADOS PARA SIMULAR que faltam (valor financiado, nº de parcelas do financiamento, valor da parcela, quantas já pagou) e, com a resposta, simule na hora com o que tiver (veja NUNCA REPITA PERGUNTA). Se ele já mandou foto/PDF do contrato, use o que foi lido e pergunte só o que faltar. Imóvel: antes, confirme numa pergunta só que não é Minha Casa Minha Vida e não tem parcela atrasada, e ofereça mandar o demonstrativo, sem esperar por ele.',
     '2b. Sobre documentos lidos: Quando o sistema ler um documento (MEMÓRIA → Contrato lido), comente em 1 linha o que viu e pergunte só o que faltar. Se a leitura falhar, peça uma foto mais nítida uma vez; se não der, siga com o que o cliente disser.',
     '3. Chame analisar_contrato e apresente de forma simples: taxa do contrato x taxa média do Banco Central, parcela hoje → parcela revisada, quanto reduz por mês e quanto economiza no total (e a restituição, se houver). Diga que é uma *estimativa*. Se dados_estimados_pelo_sistema tiver itens, diga numa frase que é uma simulação inicial com base no que ele passou. E já pergunte se ele quer ver a proposta.',
     '4. Se tem_o_que_revisar=false: seja honesta, a taxa está dentro da média e não compensa revisar; agradeça e chame encerrar.',
@@ -320,6 +320,7 @@ module.exports = function criar({ ctx, log, previous }) {
       const avisoAceite = /\[sistema\][^\n]*ACEITOU/i.test(bruto);
       const ferramentas = avisoRecusa ? FERRAMENTAS.filter((t) => !['passar_para_vendedor', 'encerrar', 'nao_qualificado'].includes(t.function.name)) : FERRAMENTAS;
       if (avisoRecusa) msgs.push({ role: 'system', content: 'Agora: o cliente acabou de recusar no link. Pergunte com leveza o que pesou (se ele não escreveu o motivo) ou responda ao motivo que ele escreveu. Não se despeça e não fale em passar para especialista nesta mensagem.' });
+      if (s.pediu_dados && !s.ultima_analise && !/^\[sistema\]/i.test(bruto.trim())) msgs.push({ role: 'system', content: 'Você JÁ pediu os dados do contrato. Com esta resposta do cliente, chame analisar_contrato AGORA com o que tiver (o sistema estima o que faltar, basta a parcela ou o valor financiado). NÃO peça nenhum dado de novo, nem "só mais duas informações". Só se ele não disse nem a parcela nem o valor financiado, pergunte apenas a parcela.' });
       if (avisoAceite) msgs.push({ role: 'system', content: 'Agora: o cliente acabou de ACEITAR no link. Comemore numa mensagem curta, diga que um especialista da equipe vai chamar ele aqui agora para seguir com o contrato, e chame passar_para_vendedor.' });
       if (/\[sistema\][^\n]*VENCEU/i.test(bruto)) msgs.push({ role: 'system', content: 'Agora: a proposta venceu sem o cliente decidir. Retome a conversa de forma leve, lembre quanto ele economiza por mês e ofereça uma proposta nova (enviar_proposta com novo=true) para ele aceitar.' });
       const CAMPOS = Object.keys(DADOS_CONTRATO);
@@ -334,13 +335,18 @@ module.exports = function criar({ ctx, log, previous }) {
         if (String(m.content || '').trim()) textoJunto.push(String(m.content).trim()); // texto escrito junto da ferramenta
         for (const tc of m.tool_calls) {
           let args = {}; try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
-          let r; const fn = tc.function.name;
+          let r, faltaDado; const fn = tc.function.name;
           if (fn === 'analisar_contrato' || fn === 'enviar_proposta') guardar(args);
           const minima = (fn === 'analisar_contrato' || fn === 'enviar_proposta') ? parcelaMinima(nicho, s.contrato?.tipo) : 0;
           if ((fn === 'analisar_contrato' || fn === 'enviar_proposta') && s.contrato?.tipo === 'imovel' && Number(s.contrato?.atrasadas) > 0) {
             r = { ok: false, erro: 'Imóvel com parcela em atraso: o escritório não atende. Explique com gentileza e chame nao_qualificado.' };
           } else if (minima && Number(s.contrato?.parcela_atual) > 0 && Number(s.contrato.parcela_atual) < minima) {
             r = { ok: false, erro: `Parcela abaixo do mínimo que o escritório trabalha para esse tipo (mínimo ${minima.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}). Não simule: explique com gentileza que com uma parcela desse valor a revisão não compensa para ele, e chame nao_qualificado.` };
+          } else if (fn === 'analisar_contrato' && !s.pediu_dados && (faltaDado = ['valor_financiado', 'prazo', 'parcela_atual', 'pagas'].filter((x) => !(Number(s.contrato?.[x]) > 0) && !(x === 'pagas' && (Number(s.contrato?.pagas) === 0 || s.contrato?.data_contrato)))).length) {
+            // Primeiro pede ao cliente o que falta (uma vez só); com a resposta, simula com o que tiver.
+            s.pediu_dados = true;
+            const nomes = { valor_financiado: 'valor total financiado', prazo: 'em quantas parcelas foi o financiamento', parcela_atual: 'valor da parcela', pagas: 'quantas parcelas já pagou' };
+            r = { ok: false, erro: `Ainda não simule. Peça ao cliente, numa mensagem só (curta, pode ser em lista), o que falta: ${faltaDado.map((x) => nomes[x]).join(', ')}. Diga que é para calcular os juros que ele está pagando. Quando ele responder, chame analisar_contrato com o que tiver, mesmo que ele não saiba algum.` };
           } else if (fn === 'analisar_contrato') {
             r = await api(meta.workspaceId, 'simular', { ...(s.contrato || {}) });
             if (r.ok) { s.ultima_analise = `parcela ${r.parcela_atual} → ${r.parcela_revisada}, taxa ${r.taxa_do_contrato} x média ${r.taxa_media_banco_central}, economia ${r.economia_nas_parcelas_que_faltam || r.economia_total}`; log(meta.numero, 'análise: ' + s.ultima_analise); }
@@ -400,6 +406,7 @@ module.exports = function criar({ ctx, log, previous }) {
       if (!resposta && saida.humano) resposta = 'Vou deixar seu atendimento com um dos nossos especialistas, ele já te chama aqui pra dar sequência.';
       if (!resposta && !saida.humano && !saida.encerrar && !saida.desqualificado) resposta = 'Opa, me perdi aqui. Pode me mandar de novo?';
 
+      if (!s.ultima_analise && /valor (total )?(financiado|que (você )?(pegou|financiou))|quantas parcelas|em quantas (vezes|parcelas)/i.test(resposta)) s.pediu_dados = true;
       const partes = resposta.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
       const blocos = []; let atual = '';
       for (const p of partes) { if ((atual + '\n\n' + p).length > 700 && atual) { blocos.push(atual); atual = p; } else atual = atual ? atual + '\n\n' + p : p; }
