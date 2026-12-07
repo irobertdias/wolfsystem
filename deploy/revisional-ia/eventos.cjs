@@ -11,6 +11,7 @@
 // { ws, numero, texto }) para acordar a IA numa conversa específica.
 // ═══════════════════════════════════════════════════════════════════════
 const fs = require('node:fs');
+const etq = () => { const p = require.resolve('./etiquetas.cjs'); delete require.cache[p]; return require(p); };
 const REPROCESSAR = '/root/wolf-whatsapp/_revisional_reprocessar.json';
 const semPais = (v) => { let d = String(v ?? '').replace(/\D/g, ''); if (d.startsWith('55') && d.length >= 12) d = d.slice(2); return d; };
 const ler = (v) => { try { return typeof v === 'string' ? JSON.parse(v) : v || {}; } catch { return {}; } };
@@ -86,6 +87,7 @@ module.exports = async function eventosRevisionalIA(ctx) {
       await marcar(db, p, evento);
       const at = await atendimentoDo(db, p.workspace_id, p.cliente_telefone);
       if (!at) continue;
+      if (evento === 'aceita' || evento === 'recusada') etq().marcarDepois(db, p.workspace_id, at.canal_id, at.numero, evento, (n, m) => console.error('[RevisionalIA eventos]', n, m));
       if (!comIA(at)) {
         // Aceitou mas a conversa ficou parada com o robô bloqueado e sem vendedor: roleta (ou Aguardando).
         if (evento === 'aceita' && (!at.atendente || at.atendente === 'BOT')) {
@@ -104,4 +106,69 @@ module.exports = async function eventosRevisionalIA(ctx) {
       await acordar(ctx, p.workspace_id, at, aviso, p.cliente_nome);
     } catch (e) { console.error('[RevisionalIA eventos]', p.numero, e.message); }
   }
+
+  try { await lembretes(ctx); } catch (e) { console.error('[RevisionalIA lembretes]', e.message); }
 };
+
+// ── Lembretes ao cliente que parou de responder ─────────────────────────────
+// No máximo 4 por silêncio do cliente, só das 8h às 22h (Brasília), sempre dentro da janela
+// de 24 h do WhatsApp oficial (depois disso a Meta só aceita modelo aprovado). Quem escreve
+// é a própria Júlia, retomando de onde parou. Cliente respondeu → a contagem recomeça.
+const EST_LEMB = '/root/wolf-whatsapp/revisional-ia-lembretes.json';
+const LEMB_MIN = [30, 180, 480, 1320]; // depois da última mensagem do cliente: 30 min, 3 h, 8 h, 22 h
+const LEMB_JANELA_MIN = 23 * 60 + 30;
+const LEMB_INTERVALO_MIN = 20; // nunca dois lembretes colados (quando a fila acumula fora do horário)
+let ultimoLemb = 0, fluxosRev = { em: 0, ids: [] };
+const lerJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
+const horaBR = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
+
+async function lembretes(ctx) {
+  if (Date.now() - ultimoLemb < 60000) return; ultimoLemb = Date.now();
+  const h = horaBR(); if (h < 8 || h >= 22) return;
+  const db = ctx.supabase;
+  if (Date.now() - fluxosRev.em > 600000) {
+    const { data: fl } = await db.from('fluxos').select('id,nos').eq('ativo', true).limit(2000);
+    fluxosRev = { em: Date.now(), ids: (fl || []).filter((f) => (f.nos || []).some((n) => n.tipo === 'nicho_atendimento' && n.dados?.nicho === 'revisional')).map((f) => f.id) };
+  }
+  if (!fluxosRev.ids.length) return;
+  const { data: sess } = await db.from('fluxo_sessoes').select('id,workspace_id,numero,canal_id,fluxo_id,variaveis,no_atual')
+    .in('fluxo_id', fluxosRev.ids).eq('status', 'ativo').eq('aguardando_input', true).gte('updated_at', new Date(Date.now() - 26 * 3600000).toISOString()).limit(500);
+  const est = lerJson(EST_LEMB); let mudou = false;
+  // Só silêncios que começaram depois que isto foi ligado (não dispara em conversa antiga).
+  if (!est._inicio) { est._inicio = new Date().toISOString(); mudou = true; }
+  for (const row of sess || []) {
+    try {
+      const v = typeof row.variaveis === 'string' ? ler(row.variaveis) : row.variaveis || {};
+      const s = ler(v.__revisional_ia);
+      if (s.encerrado || s.qualificado || !s.apresentou) continue;
+      const { data: at } = await db.from('atendimentos').select('id,numero,canal_id,atendente,status,fila,bloqueado_fluxo,bloqueado_ia,nome')
+        .eq('workspace_id', row.workspace_id).eq('canal_id', row.canal_id).eq('numero', row.numero).neq('status', 'resolvido').order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (!at || at.bloqueado_fluxo || at.bloqueado_ia || (at.atendente && at.atendente !== 'BOT')) continue;
+      if ((await ctx.verificarBloqueioManualBot?.(row.workspace_id, row.canal_id, row.numero))?.bloqueado) continue;
+      const { data: msgs } = await db.from('mensagens').select('id,de,created_at').eq('workspace_id', row.workspace_id).eq('canal_id', row.canal_id).eq('numero', row.numero).order('created_at', { ascending: false }).limit(30);
+      if (!msgs?.length || msgs[0].de !== 'bot') continue;
+      const cli = msgs.find((m) => m.de === 'cliente'); if (!cli || Date.parse(cli.created_at) < Date.parse(est._inicio)) continue;
+      const k = `${row.workspace_id}|${row.numero}`;
+      let e = est[k];
+      if (!e || e.cliente !== cli.id) { e = est[k] = { cliente: cli.id, enviados: 0, ultimo: 0 }; mudou = true; }
+      if (e.enviados >= LEMB_MIN.length) continue;
+      const desde = (Date.now() - Date.parse(cli.created_at)) / 60000;
+      if (desde > LEMB_JANELA_MIN) { e.enviados = LEMB_MIN.length; mudou = true; continue; }
+      if (desde < LEMB_MIN[e.enviados] || (Date.now() - e.ultimo) / 60000 < LEMB_INTERVALO_MIN) continue;
+      const n = e.enviados + 1;
+      e.enviados = n; e.ultimo = Date.now(); mudou = true;
+      fs.writeFileSync(EST_LEMB, JSON.stringify(est)); // grava antes de mandar: nunca repete
+      const aviso = `[sistema] LEMBRETE ${n} de ${LEMB_MIN.length}: o cliente não responde há ${desde < 90 ? Math.round(desde) + ' minutos' : Math.round(desde / 60) + ' horas'}. ` +
+        'Mande UMA mensagem curta e natural retomando de onde vocês pararam (não repita a sua última mensagem, não use frase pronta de robô). ' +
+        (s.proposta ? `Ele já recebeu a proposta nº ${s.proposta.numero}: lembre quanto ele economiza e chame para abrir o link e aceitar. ` : 'Puxe a conversa para a simulação com o que ele já contou. ') +
+        (n === LEMB_MIN.length ? 'É o último lembrete: deixe a porta aberta para ele chamar quando quiser. ' : '') +
+        'Não encerre o atendimento e não passe para vendedor por causa do silêncio.';
+      console.log(`[RevisionalIA lembretes] ${row.workspace_id} ${row.numero} lembrete ${n}/${LEMB_MIN.length}`);
+      await acordar(ctx, row.workspace_id, at, aviso, at.nome);
+      if (n === LEMB_MIN.length) etq().marcarDepois(db, row.workspace_id, at.canal_id, at.numero, 'parou', (x, m) => console.error('[RevisionalIA lembretes]', x, m));
+    } catch (err) { console.error('[RevisionalIA lembretes]', row.numero, err.message); }
+  }
+  // limpa conversas paradas há mais de 3 dias
+  for (const [k, e] of Object.entries(est)) if (k !== '_inicio' && e.ultimo && Date.now() - e.ultimo > 3 * 86400000) { delete est[k]; mudou = true; }
+  if (mudou) fs.writeFileSync(EST_LEMB, JSON.stringify(est));
+}

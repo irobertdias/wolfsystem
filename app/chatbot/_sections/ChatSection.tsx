@@ -3295,8 +3295,8 @@ export function ChatSection() {
                       return (
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
                           {etiqs.map(et => (
-                            <span key={et.id} style={{ background: (et.cor || "var(--w-600)") + "1A", color: et.cor || "var(--w-600)", fontSize: 11, padding: "2px 8px", borderRadius: 999, fontWeight: 700, whiteSpace: "nowrap" }}>
-                              {et.nome}
+                            <span key={et.id} style={{ background: et.cor || "var(--w-600)", color: "#FFFFFF", fontSize: 11.5, padding: "3px 9px", borderRadius: 999, fontWeight: 800, whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 4, boxShadow: "0 2px 6px -2px rgba(15,23,42,.35)", textShadow: "0 1px 1px rgba(0,0,0,.18)" }}>
+                              {et.icone && <span style={{ fontSize: 12, lineHeight: 1 }}><IconeEmoji e={et.icone} /></span>}{et.nome}
                             </span>
                           ))}
                         </div>
@@ -3370,7 +3370,7 @@ export function ChatSection() {
                   {etiquetasAplicadas.length > 0 && (
                     <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap" }}>
                       {etiquetasAplicadas.slice(0, 3).map(et => (
-                        <span key={et.id} style={{ background: et.cor + "22", border: `1px solid ${et.cor}`, color: et.cor, fontSize: 12, padding: "1px 7px", borderRadius: 10, display: "inline-flex", alignItems: "center", gap: 3 }}>
+                        <span key={et.id} style={{ background: et.cor, color: "#FFFFFF", fontWeight: 800, fontSize: 12, padding: "2px 9px", borderRadius: 999, display: "inline-flex", alignItems: "center", gap: 4, boxShadow: "0 2px 6px -2px rgba(15,23,42,.35)" }}>
                           <span>{<IconeEmoji e={et.icone} />}</span> {et.nome}
                         </span>
                       ))}

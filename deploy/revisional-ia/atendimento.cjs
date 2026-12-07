@@ -13,6 +13,7 @@
 // Recarregado a quente pela loja-ia (services/loja-ia/atendimento.cjs).
 // ═══════════════════════════════════════════════════════════════════════
 const path = require('node:path');
+const etq = () => { const p = require.resolve('./etiquetas.cjs'); delete require.cache[p]; return require(p); };
 
 const API = (process.env.LOJA_API_URL || 'https://app.wolfgyn.com.br').replace(/\/+$/, '');
 const SEGREDO = () => String(process.env.WOLF_INTERNAL_API_SECRET || process.env.WOLF_SIGNATURE_PROXY_SECRET || '');
@@ -62,8 +63,8 @@ const FERRAMENTAS = [
   { name: 'enviar_proposta', description: 'Gera a proposta oficial da análise e devolve o LINK para o cliente ver tudo e aceitar com um toque. Use depois de apresentar a análise e o cliente quiser seguir / ver a proposta. Precisa do nome completo do cliente. O telefone é preenchido sozinho.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome completo do cliente' }, cpf: { type: 'string', description: 'CPF, se o cliente informou ou estava no contrato' }, novo: { type: 'boolean', description: 'true só se for OUTRO contrato do mesmo cliente' }, ...DADOS_CONTRATO }, required: ['nome', 'tipo'] } },
   { name: 'consultar_propostas', description: 'Mostra as propostas deste cliente: status (enviada, visualizada, aceita, recusada, expirada), link e validade.', parameters: { type: 'object', properties: {} } },
   { name: 'passar_para_vendedor', description: 'Coloca o atendimento em "Aguardando" para um vendedor assumir. Use quando o cliente ACEITOU a proposta, ou quando ele insiste em falar com uma pessoa. NÃO use por causa de recusa ou proposta vencida: aí você continua tentando o aceite.', parameters: { type: 'object', properties: { motivo: { type: 'string', description: 'ex.: proposta aceita, pediu atendente' }, resumo: { type: 'string', description: 'resumo para o vendedor: tipo, banco, parcela, simulação, proposta, o que o cliente quer' } }, required: ['motivo', 'resumo'] } },
-  { name: 'nao_qualificado', description: 'Cliente que NÃO dá para atender: financiamento do Minha Casa Minha Vida (ou Casa Verde e Amarela / habitação popular com subsídio), ou algo que não é financiamento/empréstimo (cartão de crédito, consórcio, cheque especial, dívida de loja etc.). Antes, explique com gentileza na sua resposta. Encerra o atendimento sem passar para vendedor.', parameters: { type: 'object', properties: { motivo: { type: 'string' } }, required: ['motivo'] } },
-  { name: 'encerrar', description: 'Encerra quando o cliente se despedir ou disser que não quer mais nada.', parameters: { type: 'object', properties: { motivo: { type: 'string' } } } },
+  { name: 'nao_qualificado', description: 'Cliente que NÃO dá para atender: financiamento do Minha Casa Minha Vida (ou Casa Verde e Amarela / habitação popular com subsídio), ou algo que não é financiamento/empréstimo (cartão de crédito, consórcio, cheque especial, dívida de loja etc.). Antes, explique com gentileza na sua resposta. Encerra o atendimento sem passar para vendedor.', parameters: { type: 'object', properties: { motivo: { type: 'string' }, etiqueta: { type: 'string', enum: ['minha_casa_minha_vida', 'nao_tem_revisional'], description: 'minha_casa_minha_vida: é do MCMV/subsídio. nao_tem_revisional: qualquer outro motivo (parcela baixa, imóvel em atraso, cartão, consórcio etc.).' } }, required: ['motivo', 'etiqueta'] } },
+  { name: 'encerrar', description: 'Encerra quando o cliente se despedir ou disser que não quer mais nada.', parameters: { type: 'object', properties: { motivo: { type: 'string' }, etiqueta: { type: 'string', enum: ['cliente_curioso', 'nao_tem_revisional', 'recusou'], description: 'cliente_curioso: só queria saber/pesquisar, não seguiu. nao_tem_revisional: taxa dentro da média, sem redução. recusou: recusou a proposta e não quer mesmo.' } }, required: ['etiqueta'] } },
 ].map((f) => ({ type: 'function', function: f }));
 
 const brl = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -228,14 +229,8 @@ async function paraAguardando(ctx, meta, fila) {
 module.exports = function criar({ ctx, log, previous }) {
   const processar = async function processar(f, no, vars, texto, input, enviar, meta) {
     if ((await ctx.verificarBloqueioManualBot?.(meta.workspaceId, meta.canalId, meta.numero))?.bloqueado) return { parar: true };
-    const at = await ctx.supabase.from('atendimentos').select('id,status,nome,atendente').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
+    const at = await ctx.supabase.from('atendimentos').select('status,nome').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
     if (at.data?.status === 'resolvido') return { parar: true };
-    // A roleta global sorteia vendedor já na 1ª mensagem. Aqui o lead só vai ao vendedor depois do
-    // aceite (paraAguardando), então enquanto a Júlia conversa ele fica com o BOT (aba Automático).
-    if (at.data?.id && String(at.data.atendente || '').includes('@')) {
-      await ctx.supabase.from('atendimentos').update({ atendente: 'BOT' }).eq('id', at.data.id);
-      log(meta.numero, `roleta da entrada desfeita (${at.data.atendente}) — fica com a IA até o aceite`);
-    }
     const nomeContato = (() => { const x = String(at.data?.nome || '').trim(); return x && !/^\+?\d[\d\s()-]*$/.test(x) ? x.slice(0, 80) : undefined; })();
     const assistente = f.nos.find((n) => n.tipo === 'assistente_universal')?.dados || {};
     const nicho = no.dados || {};
@@ -376,8 +371,8 @@ module.exports = function criar({ ctx, log, previous }) {
             log(meta.numero, `documento ${d.situacao}: ${d.nome}`);
           }
           else if (fn === 'passar_para_vendedor' || fn === 'chamar_humano') { saida.humano = args.motivo || 'lead qualificado'; saida.resumo = args.resumo || ''; r = { ok: true, aviso: 'Feito. Na sua resposta, diga de forma natural que um especialista da equipe vai chamar ele aqui para dar sequência.' }; }
-          else if (fn === 'nao_qualificado') { saida.desqualificado = args.motivo || 'fora do perfil'; r = { ok: true, aviso: 'Feito. Despeça-se com gentileza na sua resposta.' }; }
-          else if (fn === 'encerrar') { saida.encerrar = args.motivo || 'despedida'; r = { ok: true }; }
+          else if (fn === 'nao_qualificado') { saida.desqualificado = args.motivo || 'fora do perfil'; saida.etiqueta = args.etiqueta === 'minha_casa_minha_vida' ? 'mcmv' : etq().perfilDoMotivo(args.motivo, args.etiqueta); r = { ok: true, aviso: 'Feito. Despeça-se com gentileza na sua resposta.' }; }
+          else if (fn === 'encerrar') { saida.encerrar = args.motivo || 'despedida'; saida.etiqueta = args.etiqueta === 'nao_tem_revisional' ? 'sem_revisional' : args.etiqueta === 'recusou' ? 'recusada' : 'curioso'; r = { ok: true }; }
           else r = { ok: false, erro: 'ferramenta desconhecida' };
           msgs.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(r).slice(0, 12000) });
         }
@@ -415,8 +410,17 @@ module.exports = function criar({ ctx, log, previous }) {
       s.pendentes = []; delete s.erro; delete s.falhas;
       await salvar();
 
+      // Etiquetas para o vendedor bater o olho (perfil e etapa).
+      {
+        let chave = saida.etiqueta || (saida.desqualificado ? etq().perfilDoMotivo(saida.desqualificado) : saida.encerrar ? (s.proposta ? null : 'curioso') : null);
+        if (saida.humano && (avisoAceite || s.decisao === 'aceita')) chave = 'aceita';
+        if (chave === 'recusada' && !s.proposta) chave = 'curioso';
+        if (avisoRecusa && !chave) chave = 'recusada';
+        if (chave) { etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, chave, log); log(meta.numero, 'etiqueta: ' + etq().ETQ[chave].nome); }
+      }
+
       if (saida.humano) {
-        // Lead qualificado → "Aguardando" (pendente, sem atendente) na fila do fluxo, para um vendedor puxar.
+        // Lead qualificado → roleta de distribuição (ou "Aguardando") na fila do fluxo.
         const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
         s.qualificado = { motivo: String(saida.humano).slice(0, 200), resumo: String(saida.resumo || '').slice(0, 600), em: new Date().toISOString() };
         await salvar();
