@@ -228,8 +228,14 @@ async function paraAguardando(ctx, meta, fila) {
 module.exports = function criar({ ctx, log, previous }) {
   const processar = async function processar(f, no, vars, texto, input, enviar, meta) {
     if ((await ctx.verificarBloqueioManualBot?.(meta.workspaceId, meta.canalId, meta.numero))?.bloqueado) return { parar: true };
-    const at = await ctx.supabase.from('atendimentos').select('status,nome').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
+    const at = await ctx.supabase.from('atendimentos').select('id,status,nome,atendente').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
     if (at.data?.status === 'resolvido') return { parar: true };
+    // A roleta global sorteia vendedor já na 1ª mensagem. Aqui o lead só vai ao vendedor depois do
+    // aceite (paraAguardando), então enquanto a Júlia conversa ele fica com o BOT (aba Automático).
+    if (at.data?.id && String(at.data.atendente || '').includes('@')) {
+      await ctx.supabase.from('atendimentos').update({ atendente: 'BOT' }).eq('id', at.data.id);
+      log(meta.numero, `roleta da entrada desfeita (${at.data.atendente}) — fica com a IA até o aceite`);
+    }
     const nomeContato = (() => { const x = String(at.data?.nome || '').trim(); return x && !/^\+?\d[\d\s()-]*$/.test(x) ? x.slice(0, 80) : undefined; })();
     const assistente = f.nos.find((n) => n.tipo === 'assistente_universal')?.dados || {};
     const nicho = no.dados || {};
