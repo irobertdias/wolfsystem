@@ -103,6 +103,10 @@ function instrucoes(assistente, nicho, cfg) {
     '- Sem listas numeradas, sem tópicos, sem textão. No máximo 2 ou 3 linhas por mensagem, exceto quando apresentar a simulação. Negrito com *asteriscos* só nos números importantes. Links puros.',
     '- Você é mulher: "obrigada", "fico feliz", "eu mesma". Se o cliente já disse que é financiamento comum de banco (SBPE, SFH, "normal"), não pergunte de novo se é Minha Casa Minha Vida.',
     '- Uma pergunta por vez. Use o primeiro nome do cliente quando souber (não em toda mensagem).',
+    '- Fale como gente fala no WhatsApp: "deixa eu ver aqui", "olha só", "beleza", "show", "nossa, essa taxa tá alta mesmo". Nada de texto de formulário ("Para prosseguir, preciso que informe...", "Poderia me informar...", "Só preciso de mais uma informação").',
+    '- Cliente reclamou, desconfiou ("suspeito", "já mandei", "já falei") ou ficou impaciente: peça desculpa em poucas palavras, mostre que viu o que ele mandou (cite um número dele) e avance na hora com a simulação. Nunca responda reclamação repetindo o mesmo pedido.',
+    '- Não explique regras internas (quem o escritório atende ou não) para quem está dentro do perfil. Cliente contou um dado novo (ex.: quantas já pagou) → chame analisar_contrato de novo com ele, sem perguntar se pode.',
+    '- "Deixa pra lá", "esquece", "não quero mais": tente uma vez só, leve, resolver o que incomodou (ex.: "poxa, desculpa a demora, já tenho o que preciso, posso te mostrar em 1 minuto?"). Se ele repetir que não quer, respeite e chame encerrar.',
     '- Não se apresente como robô, IA ou assistente virtual. Só se o cliente perguntar com sinceridade se está falando com um robô, não minta: diga que é a assistente virtual do escritório e que um especialista acompanha o caso.',
     '',
     'NUNCA REPITA PERGUNTA',
@@ -121,7 +125,7 @@ function instrucoes(assistente, nicho, cfg) {
     'ROTEIRO',
     '1. Cumprimente de forma natural e descubra qual é o contrato (veículo, empréstimo ou imóvel).',
     '2. Peça numa mensagem só os DADOS PARA SIMULAR que faltam (valor financiado, nº de parcelas do financiamento, valor da parcela, quantas já pagou) e, com a resposta, simule na hora com o que tiver (veja NUNCA REPITA PERGUNTA). Se ele já mandou foto/PDF do contrato, use o que foi lido e pergunte só o que faltar. Imóvel: antes, confirme numa pergunta só que não é Minha Casa Minha Vida e não tem parcela atrasada, e ofereça mandar o demonstrativo, sem esperar por ele.',
-    '2b. Sobre documentos lidos: Quando o sistema ler um documento (MEMÓRIA → Contrato lido), comente em 1 linha o que viu e pergunte só o que faltar. Se a leitura falhar, peça uma foto mais nítida uma vez; se não der, siga com o que o cliente disser.',
+    '2b. É UM OU OUTRO: mandou o contrato → o sistema lê; você comenta em 1 frase o que viu (banco, valor, parcela) e simula, perguntando só o que o contrato não tem. NÃO mandou contrato → pede os dados numa mensagem só. Nunca peça ao cliente um dado que estava no documento lido. Se o arquivo não era o contrato ou não deu para ler, diga isso uma vez e peça a página certa OU os dados; depois disso siga com o que ele disser, sem pedir documento de novo.',
     '3. Chame analisar_contrato e apresente de forma simples: taxa do contrato x taxa média do Banco Central, parcela hoje → parcela revisada, quanto reduz por mês e quanto economiza no total (e a restituição, se houver). Diga que é uma *estimativa*. Se dados_estimados_pelo_sistema tiver itens, diga numa frase que é uma simulação inicial com base no que ele passou. E já pergunte se ele quer ver a proposta.',
     '4. Se tem_o_que_revisar=false: seja honesta, a taxa está dentro da média e não compensa revisar; agradeça e chame encerrar.',
     '5. Mostrou redução: pergunte se ele quer ver a proposta. Querendo, peça o nome completo (se ainda não tiver) e chame enviar_proposta NA HORA, com o que você já tem. A proposta SEMPRE sai: dados estimados não impedem nada. Se ele mandar só um nome, use esse. Nunca troque a proposta por "vou te colocar na fila".',
@@ -293,9 +297,19 @@ module.exports = function criar({ ctx, log, previous }) {
           s.contrato = { ...(s.contrato || {}), ...leitura.dados };
           s.cliente = { ...(s.cliente || {}), ...Object.fromEntries(Object.entries(leitura.cliente || {}).filter(([, v]) => v)) };
           imagens = [];
-          avisoLeitura = `[o sistema leu o documento (${leitura.documento}): ${JSON.stringify(leitura.dados)}${leitura.observacoes ? ' · obs.: ' + leitura.observacoes : ''}]`;
-          log(meta.numero, 'contrato lido: ' + JSON.stringify(leitura.dados));
-        } else avisoLeitura = leitura.motivo === 'nao_e_contrato' ? '[o arquivo enviado não parece contrato, carnê ou boleto de financiamento]' : '[não deu para ler os números do documento: peça uma foto mais nítida, de frente, com boa luz]';
+          s.doc_lido = true;
+          const outrosTxt = leitura.outros?.length ? ` Os outros arquivos não são o contrato do financiamento (${leitura.outros.map((o) => o.o_que_e || o.arquivo).join('; ')}): ignore, não comente a não ser que ajude.` : '';
+          avisoLeitura = `[o sistema leu o documento (${leitura.descricao || leitura.documento}): ${JSON.stringify(leitura.dados)}${leitura.observacoes ? ' · obs.: ' + leitura.observacoes : ''}.${outrosTxt} Use esses dados: NÃO pergunte ao cliente nada que já está aqui. Comente em 1 frase o que viu e simule (analisar_contrato) já; se faltar algo essencial, pergunte só isso.]`;
+          log(meta.numero, 'contrato lido: ' + JSON.stringify(leitura.dados) + (leitura.outros?.length ? ' · ignorados: ' + JSON.stringify(leitura.outros) : ''));
+        } else {
+          s.leitura_falhou = (s.leitura_falhou || 0) + 1;
+          const oque = (leitura.outros || []).map((o) => o.o_que_e).filter(Boolean).join('; ');
+          const qual = leitura.motivo === 'nao_e_contrato' ? `o arquivo enviado não é o contrato do financiamento${oque ? ' (é: ' + oque + ')' : ''}` : 'não deu para ler os números do documento';
+          avisoLeitura = s.leitura_falhou === 1
+            ? `[${qual}. Diga isso numa frase natural, sem drama, e numa mensagem só peça a página do contrato com os valores OU, se for mais fácil, os dados que faltam (valor financiado, em quantas parcelas, valor da parcela, quantas já pagou). Não repita esse pedido depois.]`
+            : `[${qual}. Não peça documento de novo: siga com o que o cliente já disse e chame analisar_contrato com o que tiver.]`;
+          log(meta.numero, 'leitura sem contrato: ' + JSON.stringify(leitura.outros || leitura.motivo));
+        }
       }
 
       const cfg = await api(meta.workspaceId, 'config');

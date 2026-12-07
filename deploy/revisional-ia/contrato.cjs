@@ -38,6 +38,7 @@ const SCHEMA = {
     parcelas_em_atraso: { type: ['number', 'null'], description: 'extrato/boleto: quantas parcelas aparecem vencidas e não pagas (em atraso); 0 se todas em dia; null se não dá para saber' },
     veiculo_modelo: str, veiculo_ano: str,
     observacoes: str,
+    descricao: { type: 'string', description: 'o que é este documento, em poucas palavras (ex.: "contrato de financiamento de veículo do Santander", "atestado médico", "contrato de prestação de serviço", "CNH")' },
   },
 };
 SCHEMA.required = Object.keys(SCHEMA.properties);
@@ -51,14 +52,16 @@ const INSTRUCOES = [
   'Num boleto/carnê, preencha parcela (valor do boleto, sem multa), parcela_numero e prazo (ex.: "13/48" → parcela_numero 13, prazo 48).',
   'data_contrato: AAAA-MM da emissão/assinatura do contrato.',
   'DEMONSTRATIVO / EXTRATO DE EVOLUÇÃO do financiamento imobiliário (Caixa, Itaú, Bradesco, Santander, BB…): documento="extrato", tipo="imovel". Use a ÚLTIMA parcela paga da tabela: parcela (valor total pago), juros_parcela, amortizacao_parcela, seguros_parcela (MIP+DFI), tarifa_adm, saldo_devedor depois dela, e parcelas_pagas = número dessa parcela. Pegue também valor financiado, prazo, taxa de juros (nominal/efetiva ao ano), sistema (SAC/PRICE) e data do contrato do cabeçalho.',
-  'Se não for contrato, carnê, boleto ou extrato de financiamento/empréstimo, documento="outro".',
+  'Se não for contrato, carnê, boleto ou extrato de financiamento/empréstimo com um banco/financeira, documento="outro" (ex.: atestado, RG/CNH, contrato de prestação de serviço ou de consultoria, comprovante de residência).',
+  'descricao: diga sempre, em poucas palavras, o que é o documento.',
 ].join('\n');
 
 function arquivosDaMensagem(texto, dir) {
   const out = [];
   for (const m of String(texto || '').matchAll(MARCAS)) {
     const nome = path.basename(m[2].trim());
-    if (!nome || nome !== m[2].trim() || nome.includes('..')) continue;
+    // basename já impede caminho para fora da pasta; "DOC-20250128-WA0004..pdf" é nome válido (WhatsApp)
+    if (!nome || nome === '.' || nome === '..' || nome !== m[2].trim()) continue;
     const tipo = TIPOS[path.extname(nome).toLowerCase()];
     const p = dir && path.join(dir, nome);
     if (!tipo || !p || !fs.existsSync(p)) continue;
@@ -121,13 +124,47 @@ function conferir(l) {
   return { ok: l.legivel !== false && Object.keys(d).length >= 2, documento: l.documento, dados: d, cliente, observacoes: l.observacoes || null };
 }
 
-/** Lê os documentos citados na mensagem. Devolve null se não houver arquivo. */
+/**
+ * Lê os documentos citados na mensagem. Devolve null se não houver arquivo.
+ * Cada PDF é lido sozinho (o cliente manda contrato + atestado + outro PDF juntos);
+ * as fotos vão juntas (costumam ser páginas do mesmo contrato). O que não for
+ * contrato/carnê/extrato é deixado de lado em `outros`, sem derrubar os válidos.
+ */
 async function lerContrato({ texto, dir, apiKey, modelo, fetcher }) {
   const arquivos = arquivosDaMensagem(texto, dir);
   if (!arquivos.length || !apiKey) return null;
   const m = /^gpt-4\.1|^gpt-4o|^gpt-5|^o[34]/.test(String(modelo || '')) && !/mini|nano/.test(String(modelo)) ? modelo : 'gpt-4.1';
-  const leitura = await chamar({ arquivos, apiKey, modelo: m, fetcher });
-  return { ...conferir(leitura), arquivos: arquivos.map((a) => a.nome) };
+  const fotos = arquivos.filter((a) => a.tipo !== 'application/pdf');
+  const grupos = [...arquivos.filter((a) => a.tipo === 'application/pdf').map((a) => [a]), ...(fotos.length ? [fotos] : [])];
+  const lidos = await Promise.all(grupos.map(async (g) => {
+    try { const l = await chamar({ arquivos: g, apiKey, modelo: m, fetcher }); return { nomes: g.map((a) => a.nome), leitura: l, ...conferir(l) }; }
+    catch (e) { return { nomes: g.map((a) => a.nome), ok: false, motivo: 'erro', erro: e.message }; }
+  }));
+  const nomeCurto = (n) => n.replace(/^midia_\d+_[a-z0-9]+_/i, '');
+  const outros = lidos.filter((x) => !x.ok).map((x) => ({ arquivo: x.nomes.map(nomeCurto).join(', '), o_que_e: x.leitura?.descricao || null, motivo: x.motivo || 'ilegivel' }));
+  const validos = lidos.filter((x) => x.ok);
+  if (!validos.length) {
+    const todosOutros = lidos.every((x) => x.motivo === 'nao_e_contrato');
+    return { ok: false, motivo: todosOutros ? 'nao_e_contrato' : 'ilegivel', outros, arquivos: arquivos.map((a) => a.nome) };
+  }
+  // contrato manda nos dados do contrato; boleto/extrato manda em parcelas pagas e atraso
+  const ordem = { contrato: 0, extrato: 1, boleto_carne: 2 };
+  validos.sort((a, b) => (ordem[a.documento] ?? 9) - (ordem[b.documento] ?? 9));
+  const dados = {}, cliente = {};
+  for (const v of validos) {
+    for (const [k, val] of Object.entries(v.dados)) if (dados[k] === undefined) dados[k] = val;
+    for (const [k, val] of Object.entries(v.cliente || {})) if (val && !cliente[k]) cliente[k] = val;
+  }
+  for (const v of validos.filter((x) => x.documento !== 'contrato')) {
+    if (v.dados.pagas !== undefined) dados.pagas = v.dados.pagas;
+    if (v.dados.atrasadas !== undefined) dados.atrasadas = v.dados.atrasadas;
+  }
+  return {
+    ok: true, documento: [...new Set(validos.map((v) => v.documento))].join(' + '), dados, cliente,
+    descricao: validos.map((v) => v.leitura?.descricao).filter(Boolean).join(' + ') || null,
+    observacoes: validos.map((v) => v.observacoes).filter(Boolean).join(' · ') || null,
+    outros, arquivos: arquivos.map((a) => a.nome),
+  };
 }
 
 module.exports = { lerContrato, conferir, arquivosDaMensagem, SCHEMA, INSTRUCOES };
