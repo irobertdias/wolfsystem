@@ -14,6 +14,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 const path = require('node:path');
 const etq = () => { const p = require.resolve('./etiquetas.cjs'); delete require.cache[p]; return require(p); };
+const hor = () => { const p = require.resolve('./horario.cjs'); delete require.cache[p]; return require(p); };
 
 const API = (process.env.LOJA_API_URL || 'https://app.wolfgyn.com.br').replace(/\/+$/, '');
 const SEGREDO = () => String(process.env.WOLF_INTERNAL_API_SECRET || process.env.WOLF_SIGNATURE_PROXY_SECRET || '');
@@ -258,13 +259,13 @@ async function classificarTriagem({ apiKey, modelo, pergunta, resposta }) {
   } finally { clearTimeout(t); }
 }
 
-async function paraAguardando(ctx, meta, fila) {
+async function paraAguardando(ctx, meta, fila, semRoleta = false) {
   try {
     const { data: at } = await ctx.supabase.from('atendimentos').select('id,atendente').eq('workspace_id', meta.workspaceId).eq('numero', meta.numero).eq('canal_id', meta.canalId)
       .in('status', ['pendente', 'aberto', 'em_atendimento']).order('created_at', { ascending: false }).limit(1).maybeSingle();
     if (!at?.id) { console.warn('[RevisionalIA] aguardando: atendimento não encontrado', meta.numero); return null; }
     const jaTem = at.atendente && String(at.atendente).includes('@') ? at.atendente : null;
-    const vendedor = jaTem || await vendedorDaRoleta(ctx, meta.workspaceId, fila);
+    const vendedor = jaTem || (semRoleta ? null : await vendedorDaRoleta(ctx, meta.workspaceId, fila));
     const { error } = await ctx.supabase.from('atendimentos').update({ bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, status: 'pendente', atendente: vendedor || null, ...(fila ? { fila } : {}) }).eq('id', at.id);
     if (error) console.error('[RevisionalIA] aguardando:', error.message);
     return vendedor;
@@ -329,9 +330,11 @@ module.exports = function criar({ ctx, log, previous }) {
 
     // ── Modo "só triagem" (nicho.so_triagem): a IA só pergunta se tem financiamento/empréstimo,
     //    põe a etiqueta (Semi-Qualificado / DESQUALIFICADO) e entrega para a roleta, sem responder mais.
-    if (nicho.so_triagem) {
+    // Fora do expediente (seg–sex 18h–08h, sáb após 12h, domingo) a Júlia atende sozinha, curta e direta.
+    const noite = nicho.so_triagem && !hor().expediente();
+    if (nicho.so_triagem && at.data?.id) {
       // O vendedor já escreveu nesta conversa → a Júlia não fala mais (a pausa também roda no tick de eventos).
-      if (at.data?.id) {
+      {
         const { data: humano } = await ctx.supabase.from('mensagens').select('id').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero)
           .eq('de', 'humano').gte('created_at', at.data.created_at).limit(1);
         if (humano?.length) {
@@ -341,6 +344,9 @@ module.exports = function criar({ ctx, log, previous }) {
           return { parar: true };
         }
       }
+    }
+    if (noite && !s.noite) { s.noite = true; log(meta.numero, 'fora do expediente: Júlia atende sozinha'); }
+    if (nicho.so_triagem && !noite) {
       let tem = 'indefinido';
       if (s.contrato_ativo || s.doc_lido || s.ultima_analise || s.proposta) tem = 'sim';
       else if (/\[(?:img|file):/i.test(bruto)) tem = 'sim';
@@ -434,6 +440,7 @@ module.exports = function criar({ ctx, log, previous }) {
       if (!s.contrato_ativo && !s.doc_lido && !s.ultima_analise && !s.proposta && !/^\[sistema\]/i.test(bruto.trim())) msgs.push({ role: 'system', content: 'FUNIL: o cliente ainda não confirmou que TEM um financiamento/empréstimo ativo. Se a mensagem dele diz que não tem, que quer fazer/pegar financiamento ou empréstimo, comprar casa/carro, ou fala de consórcio → chame nao_qualificado (etiqueta nao_tem_revisional) AGORA, com uma mensagem curta, sem pergunta, dizendo que aqui é só revisão de contrato que a pessoa já tem. Se ele respondeu "sim", "tenho" ou falou do financiamento/empréstimo dele (ex.: "minha moto no BV", "o do carro"), isso JÁ É a confirmação: chame tem_financiamento e NÃO pergunte de novo se ele tem ou se está pagando; siga para o tipo (se faltar) ou para os dados. Só se ele ainda não disse nada sobre isso, pergunte.' });
       if (avisoAceite) msgs.push({ role: 'system', content: 'Agora: o cliente acabou de ACEITAR no link. Comemore numa mensagem curta, diga que um especialista da equipe vai chamar ele aqui agora para seguir com o contrato, e chame passar_para_vendedor.' });
       if (/\[sistema\][^\n]*VENCEU/i.test(bruto)) msgs.push({ role: 'system', content: 'Agora: a proposta venceu sem o cliente decidir. Retome a conversa de forma leve, lembre quanto ele economiza por mês e ofereça uma proposta nova (enviar_proposta com novo=true) para ele aceitar.' });
+      if (noite) msgs.push({ role: 'system', content: 'ESTILO AGORA (vale acima de tudo): seja breve como uma pessoa no WhatsApp. Cada mensagem com 1 ou 2 frases curtas e no máximo UMA pergunta. Sem listas, sem tópicos, sem explicação longa, sem repetir o que o cliente já sabe. Para pedir os dados do contrato, pergunte de forma simples numa frase só (ex.: "Me fala o valor da parcela, quantas são no total e quantas você já pagou?"). Ao mostrar a simulação, só o essencial: parcela hoje → parcela revisada e quanto ele economiza, em até 3 linhas. Objetivo: descobrir rápido se dá revisional, mostrar o ganho e conseguir o aceite da proposta.' });
       const CAMPOS = Object.keys(DADOS_CONTRATO);
       const guardar = (a) => { s.contrato = { ...(s.contrato || {}), ...Object.fromEntries(CAMPOS.filter((x) => a[x] !== undefined && a[x] !== null && a[x] !== '').map((x) => [x, a[x]])) }; };
 
@@ -559,7 +566,8 @@ module.exports = function criar({ ctx, log, previous }) {
         const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
         s.qualificado = { motivo: String(saida.humano).slice(0, 200), resumo: String(saida.resumo || '').slice(0, 600), em: new Date().toISOString() };
         await salvar();
-        const vendedor = await paraAguardando(ctx, meta, fila);
+        // Fora do expediente o lead fica em Aguardando (sem sortear vendedor) até a equipe chegar.
+        const vendedor = await paraAguardando(ctx, meta, fila, s.noite && !hor().expediente());
         log(meta.numero, `lead qualificado → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'} (${fila || 'sem fila'}): ${s.qualificado.motivo} | ${s.qualificado.resumo}`);
         return { parar: true };
       }

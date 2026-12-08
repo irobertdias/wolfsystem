@@ -12,6 +12,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 const fs = require('node:fs');
 const etq = () => { const p = require.resolve('./etiquetas.cjs'); delete require.cache[p]; return require(p); };
+const hor = () => { const p = require.resolve('./horario.cjs'); delete require.cache[p]; return require(p); };
 const REPROCESSAR = '/root/wolf-whatsapp/_revisional_reprocessar.json';
 const semPais = (v) => { let d = String(v ?? '').replace(/\D/g, ''); if (d.startsWith('55') && d.length >= 12) d = d.slice(2); return d; };
 const ler = (v) => { try { return typeof v === 'string' ? JSON.parse(v) : v || {}; } catch { return {}; } };
@@ -56,22 +57,56 @@ async function acordar(ctx, ws, at, aviso, nomeCliente) {
 // ── Modo "só triagem": o vendedor escreveu na conversa → a Júlia para na hora ──
 // O lead já chega com vendedor (roleta na entrada) e a IA roda em paralelo só para a pergunta
 // de triagem. Qualquer mensagem do vendedor (de 'humano') trava IA/fluxo daquela conversa.
-let ultimaPausa = 0, triagem = { em: 0, canais: [] };
+let ultimaPausa = 0, triagem = { em: 0, canais: [], fluxos: [] };
+async function carregarTriagem(db) {
+  if (Date.now() - triagem.em <= 300000) return triagem;
+  const { data: fl } = await db.from('fluxos').select('id,workspace_id,nos').eq('ativo', true).limit(2000);
+  const fluxos = (fl || []).map((f) => ({ f, n: (f.nos || []).find((n) => n.tipo === 'nicho_atendimento' && n.dados?.nicho === 'revisional' && n.dados?.so_triagem) }))
+    .filter((x) => x.n).map(({ f, n }) => ({ id: Number(f.id), ws: f.workspace_id, fila: n.dados?.fila || (f.nos || []).find((x) => x.tipo === 'transferir')?.dados?.fila || '' }));
+  const wss = [...new Set(fluxos.map((f) => f.ws))];
+  let canais = [];
+  if (wss.length) {
+    const { data: cx } = await db.from('conexoes').select('*').in('workspace_id', wss);
+    const idsF = new Set(fluxos.map((f) => f.id));
+    canais = (cx || []).filter((c) => c.modo === 'fluxo' && idsF.has(Number(c.fluxo_id || c.fluxoId))).map((c) => ({ ws: c.workspace_id, id: c.id }));
+  }
+  triagem = { em: Date.now(), canais, fluxos };
+  return triagem;
+}
+
+// ── 08h (início do expediente): a Júlia para nas conversas que tocou de noite ──
+// Conversa ainda com a IA (não qualificada, não encerrada, robô não travado) → trava a IA e
+// vai para a roleta (vendedor que já era dono do lead continua com ele).
+let ultimaEntrega = 0;
+async function entregarDeManha(ctx) {
+  if (Date.now() - ultimaEntrega < 60000) return; ultimaEntrega = Date.now();
+  if (!hor().expediente()) return;
+  const db = ctx.supabase;
+  const { fluxos } = await carregarTriagem(db);
+  if (!fluxos.length) return;
+  const { data: sess } = await db.from('fluxo_sessoes').select('id,workspace_id,numero,canal_id,fluxo_id,variaveis').in('fluxo_id', fluxos.map((f) => f.id)).eq('status', 'ativo')
+    .gte('updated_at', new Date(Date.now() - 4 * 86400000).toISOString()).limit(500);
+  for (const row of sess || []) {
+    try {
+      const v = typeof row.variaveis === 'string' ? ler(row.variaveis) : row.variaveis || {};
+      const s = ler(v.__revisional_ia);
+      if (!s.noite || s.qualificado || s.encerrado) continue;
+      const { data: at } = await db.from('atendimentos').select('id,numero,atendente,fila,bloqueado_ia,bloqueado_fluxo,bloqueado_typebot')
+        .eq('workspace_id', row.workspace_id).eq('canal_id', row.canal_id).eq('numero', row.numero).neq('status', 'resolvido').order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (!at || (at.bloqueado_ia && at.bloqueado_fluxo && at.bloqueado_typebot)) continue;
+      const fila = fluxos.find((f) => f.id === Number(row.fluxo_id))?.fila || at.fila || '';
+      const jaTem = at.atendente && String(at.atendente).includes('@') ? at.atendente : null;
+      const vendedor = jaTem || await vendedorDaRoleta(ctx, row.workspace_id, fila);
+      const { error } = await db.from('atendimentos').update({ bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, status: 'pendente', atendente: vendedor || null }).eq('id', at.id);
+      console.log(`[RevisionalIA expediente] ${row.workspace_id} ${row.numero}: Júlia para (conversa da noite) → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'}${error ? ' erro: ' + error.message : ''}`);
+    } catch (e) { console.error('[RevisionalIA expediente]', row.numero, e.message); }
+  }
+}
+
 async function pausarSeVendedorRespondeu(ctx) {
   if (Date.now() - ultimaPausa < 5000) return; ultimaPausa = Date.now();
   const db = ctx.supabase;
-  if (Date.now() - triagem.em > 300000) {
-    const { data: fl } = await db.from('fluxos').select('id,workspace_id,nos').eq('ativo', true).limit(2000);
-    const ids = (fl || []).filter((f) => (f.nos || []).some((n) => n.tipo === 'nicho_atendimento' && n.dados?.nicho === 'revisional' && n.dados?.so_triagem));
-    const wss = [...new Set(ids.map((f) => f.workspace_id))];
-    let canais = [];
-    if (wss.length) {
-      const { data: cx } = await db.from('conexoes').select('*').in('workspace_id', wss);
-      const idsF = new Set(ids.map((f) => Number(f.id)));
-      canais = (cx || []).filter((c) => c.modo === 'fluxo' && idsF.has(Number(c.fluxo_id || c.fluxoId))).map((c) => ({ ws: c.workspace_id, id: c.id }));
-    }
-    triagem = { em: Date.now(), canais };
-  }
+  await carregarTriagem(db);
   for (const c of triagem.canais) {
     const { data: msgs } = await db.from('mensagens').select('numero').eq('workspace_id', c.ws).eq('canal_id', c.id).eq('de', 'humano')
       .gte('created_at', new Date(Date.now() - 180000).toISOString()).limit(200);
@@ -87,6 +122,7 @@ async function pausarSeVendedorRespondeu(ctx) {
 
 module.exports = async function eventosRevisionalIA(ctx) {
   try { if (ctx.supabase) await pausarSeVendedorRespondeu(ctx); } catch (e) { console.error('[RevisionalIA triagem] pausa:', e.message); }
+  try { if (ctx.supabase) await entregarDeManha(ctx); } catch (e) { console.error('[RevisionalIA expediente]', e.message); }
   if (Date.now() - ultimo < 20000) return; ultimo = Date.now();
   const db = ctx.supabase; if (!db || typeof ctx.executarFluxo !== 'function') return;
 
@@ -124,7 +160,7 @@ module.exports = async function eventosRevisionalIA(ctx) {
       if (!comIA(at)) {
         // Aceitou mas a conversa ficou parada com o robô bloqueado e sem vendedor: roleta (ou Aguardando).
         if (evento === 'aceita' && (!at.atendente || at.atendente === 'BOT')) {
-          const vendedor = await vendedorDaRoleta(ctx, p.workspace_id, at.fila);
+          const vendedor = hor().expediente() ? await vendedorDaRoleta(ctx, p.workspace_id, at.fila) : null;
           await db.from('atendimentos').update({ status: 'pendente', atendente: vendedor || null }).eq('id', at.id);
           console.log(`[RevisionalIA eventos] ${p.numero} aceita → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'} (${at.numero})`);
         }
@@ -151,6 +187,8 @@ const EST_LEMB = '/root/wolf-whatsapp/revisional-ia-lembretes.json';
 const LEMB_MIN = [30, 180, 480, 1320]; // depois da última mensagem do cliente: 30 min, 3 h, 8 h, 22 h
 const LEMB_JANELA_MIN = 23 * 60 + 30;
 const LEMB_INTERVALO_MIN = 20; // nunca dois lembretes colados (quando a fila acumula fora do horário)
+// Modo só triagem (Click/Aprove): de 8 em 8 h. Cabem 3 dentro da janela de 24 h da Meta.
+const LEMB_TRIAGEM_MIN = [480, 960, 1400];
 let ultimoLemb = 0, fluxosRev = { em: 0, ids: [] };
 const lerJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
 const horaBR = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
@@ -169,11 +207,17 @@ async function lembretes(ctx) {
   const est = lerJson(EST_LEMB); let mudou = false;
   // Só silêncios que começaram depois que isto foi ligado (não dispara em conversa antiga).
   if (!est._inicio) { est._inicio = new Date().toISOString(); mudou = true; }
+  // Modo só triagem: lembrete só fora do expediente, no máximo de 8 em 8 h.
+  const idsTriagem = new Set((await carregarTriagem(db)).fluxos.map((f) => f.id));
+  const expedienteAgora = hor().expediente();
   for (const row of sess || []) {
     try {
       const v = typeof row.variaveis === 'string' ? ler(row.variaveis) : row.variaveis || {};
       const s = ler(v.__revisional_ia);
       if (s.encerrado || s.qualificado || !s.apresentou) continue;
+      const ehTriagem = idsTriagem.has(Number(row.fluxo_id));
+      if (ehTriagem && expedienteAgora) continue;
+      const PASSOS = ehTriagem ? LEMB_TRIAGEM_MIN : LEMB_MIN, INTERVALO = ehTriagem ? 480 : LEMB_INTERVALO_MIN;
       const { data: at } = await db.from('atendimentos').select('id,numero,canal_id,atendente,status,fila,bloqueado_fluxo,bloqueado_ia,nome')
         .eq('workspace_id', row.workspace_id).eq('canal_id', row.canal_id).eq('numero', row.numero).neq('status', 'resolvido').order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (!at || at.bloqueado_fluxo || at.bloqueado_ia || (at.atendente && at.atendente !== 'BOT')) continue;
@@ -184,21 +228,21 @@ async function lembretes(ctx) {
       const k = `${row.workspace_id}|${row.numero}`;
       let e = est[k];
       if (!e || e.cliente !== cli.id) { e = est[k] = { cliente: cli.id, enviados: 0, ultimo: 0 }; mudou = true; }
-      if (e.enviados >= LEMB_MIN.length) continue;
+      if (e.enviados >= PASSOS.length) continue;
       const desde = (Date.now() - Date.parse(cli.created_at)) / 60000;
-      if (desde > LEMB_JANELA_MIN) { e.enviados = LEMB_MIN.length; mudou = true; continue; }
-      if (desde < LEMB_MIN[e.enviados] || (Date.now() - e.ultimo) / 60000 < LEMB_INTERVALO_MIN) continue;
+      if (desde > LEMB_JANELA_MIN) { e.enviados = PASSOS.length; mudou = true; continue; }
+      if (desde < PASSOS[e.enviados] || (Date.now() - e.ultimo) / 60000 < INTERVALO) continue;
       const n = e.enviados + 1;
       e.enviados = n; e.ultimo = Date.now(); mudou = true;
       fs.writeFileSync(EST_LEMB, JSON.stringify(est)); // grava antes de mandar: nunca repete
-      const aviso = `[sistema] LEMBRETE ${n} de ${LEMB_MIN.length}: o cliente não responde há ${desde < 90 ? Math.round(desde) + ' minutos' : Math.round(desde / 60) + ' horas'}. ` +
+      const aviso = `[sistema] LEMBRETE ${n} de ${PASSOS.length}: o cliente não responde há ${desde < 90 ? Math.round(desde) + ' minutos' : Math.round(desde / 60) + ' horas'}. ` +
         'Mande UMA mensagem curta e natural retomando de onde vocês pararam (não repita a sua última mensagem, não use frase pronta de robô). ' +
         (s.proposta ? `Ele já recebeu a proposta nº ${s.proposta.numero}: lembre quanto ele economiza e chame para abrir o link e aceitar. ` : 'Puxe a conversa para a simulação com o que ele já contou. ') +
-        (n === LEMB_MIN.length ? 'É o último lembrete: deixe a porta aberta para ele chamar quando quiser. ' : '') +
+        (n === PASSOS.length ? 'É o último lembrete: deixe a porta aberta para ele chamar quando quiser. ' : '') +
         'Não encerre o atendimento e não passe para vendedor por causa do silêncio.';
-      console.log(`[RevisionalIA lembretes] ${row.workspace_id} ${row.numero} lembrete ${n}/${LEMB_MIN.length}`);
+      console.log(`[RevisionalIA lembretes] ${row.workspace_id} ${row.numero} lembrete ${n}/${PASSOS.length}`);
       await acordar(ctx, row.workspace_id, at, aviso, at.nome);
-      if (n === LEMB_MIN.length) etq().marcarDepois(db, row.workspace_id, at.canal_id, at.numero, 'parou', (x, m) => console.error('[RevisionalIA lembretes]', x, m));
+      if (n === PASSOS.length) etq().marcarDepois(db, row.workspace_id, at.canal_id, at.numero, 'parou', (x, m) => console.error('[RevisionalIA lembretes]', x, m));
     } catch (err) { console.error('[RevisionalIA lembretes]', row.numero, err.message); }
   }
   // limpa conversas paradas há mais de 3 dias

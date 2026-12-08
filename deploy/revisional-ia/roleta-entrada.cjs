@@ -8,17 +8,20 @@ const cache = new Map(); // canal → { em, pular }
 async function pular(db, ws, canalId) {
   const k = String(canalId);
   const c = cache.get(k);
-  if (c && Date.now() - c.em < 300000) return c.pular;
+  if (c && Date.now() - c.em < 300000) return c.pular === 'triagem' ? !expediente() : c.pular;
   let resultado = false;
   const { data: canal } = await db.from('conexoes').select('*').eq('id', canalId).eq('workspace_id', ws).maybeSingle();
   const fluxoId = canal && (canal.fluxo_id || canal.fluxoId);
   if (canal && canal.modo === 'fluxo' && fluxoId) {
     const { data: f } = await db.from('fluxos').select('nos').eq('id', fluxoId).maybeSingle();
-    // Modo "só triagem" (so_triagem): o lead vai à roleta já na chegada; a Júlia só faz a pergunta.
-    resultado = (f?.nos || []).some((n) => n.tipo === 'nicho_atendimento' && n.dados?.nicho === 'revisional' && !n.dados?.so_triagem);
+    // Modo "só triagem" (so_triagem): no expediente o lead vai à roleta já na chegada (a Júlia só
+    // faz a pergunta); fora do expediente a Júlia atende sozinha e a roleta não sorteia.
+    const nicho = (f?.nos || []).find((n) => n.tipo === 'nicho_atendimento' && n.dados?.nicho === 'revisional');
+    resultado = nicho ? (nicho.dados?.so_triagem ? 'triagem' : true) : false;
   }
   cache.set(k, { em: Date.now(), pular: resultado });
-  return resultado;
+  return resultado === 'triagem' ? !expediente() : resultado;
 }
+function expediente() { const p = require.resolve('./horario.cjs'); delete require.cache[p]; return require(p).expediente(); }
 
 module.exports = { pular };
