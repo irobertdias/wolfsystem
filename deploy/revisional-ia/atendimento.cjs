@@ -22,6 +22,20 @@ const ler = (v) => { try { return typeof v === 'string' ? JSON.parse(v) : v || {
 const so = (v) => String(v || '').replace(/\D/g, '');
 const semAcento = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
+// Espera o cliente terminar de escrever: cada mensagem nova reinicia a contagem e só a
+// última responde, com todas juntas. Fica no global para sobreviver à recarga a quente.
+const AGRUPA = (globalThis.__revisionalAgrupa ||= new Map());
+async function esperarCliente(chave, texto, ms) {
+  const a = AGRUPA.get(chave) || { versao: 0, msgs: [] };
+  a.versao += 1; a.msgs.push(texto); AGRUPA.set(chave, a);
+  const minha = a.versao;
+  await new Promise((r) => setTimeout(r, ms));
+  const f = AGRUPA.get(chave);
+  if (!f || f.versao !== minha) return null;
+  AGRUPA.delete(chave);
+  return f.msgs.filter(Boolean).join('\n');
+}
+
 async function api(workspaceId, acao, dados = {}) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 45000);
   try {
@@ -61,6 +75,7 @@ const DADOS_CONTRATO = {
 const FERRAMENTAS = [
   { name: 'analisar_contrato', description: 'Faz a análise revisional do contrato: compara a taxa de juros do contrato com a taxa média do Banco Central do mês do contrato e calcula a parcela revisada, a redução por mês, a economia nas parcelas que faltam e o valor a restituir do que já foi pago. Use assim que tiver banco, valor financiado, parcela, prazo e (parcelas pagas OU data do contrato). Só para quem JÁ TEM o contrato ativo e paga parcelas. Não grava nada.', parameters: { type: 'object', properties: { contrato_ativo: { type: 'boolean', description: 'true SÓ se o cliente deixou claro que JÁ TEM esse financiamento/empréstimo assinado e está pagando as parcelas. false se ele quer contratar um financiamento novo, está pesquisando para comprar, tem consórcio, ou não ficou claro.' }, ...DADOS_CONTRATO }, required: ['contrato_ativo', 'tipo'] } },
   { name: 'enviar_proposta', description: 'Gera a proposta oficial da análise e devolve o LINK para o cliente ver tudo e aceitar com um toque. Use depois de apresentar a análise e o cliente quiser seguir / ver a proposta. Precisa do nome completo do cliente. O telefone é preenchido sozinho.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome completo do cliente' }, cpf: { type: 'string', description: 'CPF, se o cliente informou ou estava no contrato' }, novo: { type: 'boolean', description: 'true só se for OUTRO contrato do mesmo cliente' }, ...DADOS_CONTRATO }, required: ['nome', 'tipo'] } },
+  { name: 'tem_financiamento', description: 'Chame UMA vez, assim que o cliente confirmar que JÁ TEM um financiamento ou empréstimo ativo pagando parcelas (ex.: "sim", "tenho", "o do meu carro", "consignado no INSS"). Marca o lead como semi-qualificado. Depois siga a conversa normalmente.', parameters: { type: 'object', properties: { tipo: { type: 'string', enum: ['imovel', 'veiculo', 'emprestimo', 'nao_disse'] } }, required: ['tipo'] } },
   { name: 'consultar_propostas', description: 'Mostra as propostas deste cliente: status (enviada, visualizada, aceita, recusada, expirada), link e validade.', parameters: { type: 'object', properties: {} } },
   { name: 'passar_para_vendedor', description: 'Coloca o atendimento em "Aguardando" para um vendedor assumir. Use quando o cliente ACEITOU a proposta, ou quando ele insiste em falar com uma pessoa. NÃO use por causa de recusa ou proposta vencida: aí você continua tentando o aceite.', parameters: { type: 'object', properties: { motivo: { type: 'string', description: 'ex.: proposta aceita, pediu atendente' }, resumo: { type: 'string', description: 'resumo para o vendedor: tipo, banco, parcela, simulação, proposta, o que o cliente quer' } }, required: ['motivo', 'resumo'] } },
   { name: 'nao_qualificado', description: 'Cliente que NÃO dá para atender: financiamento do Minha Casa Minha Vida (ou Casa Verde e Amarela / habitação popular com subsídio), quem NÃO TEM financiamento/empréstimo ativo (quer contratar um novo, quer comprar casa/carro, está pesquisando crédito), ou algo que não é financiamento/empréstimo (cartão de crédito, consórcio, cheque especial, dívida de loja etc.). Antes, explique com gentileza na sua resposta. Encerra o atendimento sem passar para vendedor.', parameters: { type: 'object', properties: { motivo: { type: 'string' }, etiqueta: { type: 'string', enum: ['minha_casa_minha_vida', 'nao_tem_revisional'], description: 'minha_casa_minha_vida: é do MCMV/subsídio. nao_tem_revisional: qualquer outro motivo (não tem financiamento ativo / quer financiamento novo, parcela baixa, imóvel em atraso, cartão, consórcio etc.).' } }, required: ['motivo', 'etiqueta'] } },
@@ -236,6 +251,16 @@ async function paraAguardando(ctx, meta, fila) {
 
 module.exports = function criar({ ctx, log, previous }) {
   const processar = async function processar(f, no, vars, texto, input, enviar, meta) {
+    // Cliente mandando várias mensagens seguidas: espera ~20s de silêncio e responde tudo de uma vez.
+    {
+      const t = String(texto || '').trim();
+      const ms = process.env.REVISIONAL_ESPERA_MS != null ? Number(process.env.REVISIONAL_ESPERA_MS) : Math.max(0, Number(no.dados?.espera_segundos ?? 20)) * 1000;
+      if (t && ms > 0 && !/^\[sistema\]/i.test(t)) {
+        const junto = await esperarCliente(`${meta.workspaceId}|${meta.canalId}|${meta.numero}`, t, ms);
+        if (junto === null) return { aguardarInput: true }; // chegou outra mensagem: a última responde
+        texto = junto;
+      }
+    }
     if ((await ctx.verificarBloqueioManualBot?.(meta.workspaceId, meta.canalId, meta.numero))?.bloqueado) return { parar: true };
     const at = await ctx.supabase.from('atendimentos').select('status,nome').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
     if (at.data?.status === 'resolvido') return { parar: true };
@@ -340,7 +365,7 @@ module.exports = function criar({ ctx, log, previous }) {
       const ferramentas = avisoRecusa ? FERRAMENTAS.filter((t) => !['passar_para_vendedor', 'encerrar', 'nao_qualificado'].includes(t.function.name)) : FERRAMENTAS;
       if (avisoRecusa) msgs.push({ role: 'system', content: 'Agora: o cliente acabou de recusar no link. Pergunte com leveza o que pesou (se ele não escreveu o motivo) ou responda ao motivo que ele escreveu. Não se despeça e não fale em passar para especialista nesta mensagem.' });
       if (s.pediu_dados && !s.ultima_analise && !/^\[sistema\]/i.test(bruto.trim())) msgs.push({ role: 'system', content: 'Você JÁ pediu os dados do contrato. Com esta resposta do cliente, chame analisar_contrato AGORA com o que tiver (o sistema estima o que faltar, basta a parcela ou o valor financiado). NÃO peça nenhum dado de novo, nem "só mais duas informações". Só se ele não disse nem a parcela nem o valor financiado, pergunte apenas a parcela.' });
-      if (!s.contrato_ativo && !s.doc_lido && !s.ultima_analise && !s.proposta && !/^\[sistema\]/i.test(bruto.trim())) msgs.push({ role: 'system', content: 'FUNIL: o cliente ainda não confirmou que TEM um financiamento/empréstimo ativo. Se a mensagem dele diz que não tem, que quer fazer/pegar financiamento ou empréstimo, comprar casa/carro, ou fala de consórcio → chame nao_qualificado (etiqueta nao_tem_revisional) AGORA, com uma mensagem curta, sem pergunta, dizendo que aqui é só revisão de contrato que a pessoa já tem. Se ele respondeu "sim", "tenho" ou falou do financiamento/empréstimo dele (ex.: "minha moto no BV", "o do carro"), isso JÁ É a confirmação: NÃO pergunte de novo se ele tem ou se está pagando; siga para o tipo (se faltar) ou para os dados. Só se ele ainda não disse nada sobre isso, pergunte.' });
+      if (!s.contrato_ativo && !s.doc_lido && !s.ultima_analise && !s.proposta && !/^\[sistema\]/i.test(bruto.trim())) msgs.push({ role: 'system', content: 'FUNIL: o cliente ainda não confirmou que TEM um financiamento/empréstimo ativo. Se a mensagem dele diz que não tem, que quer fazer/pegar financiamento ou empréstimo, comprar casa/carro, ou fala de consórcio → chame nao_qualificado (etiqueta nao_tem_revisional) AGORA, com uma mensagem curta, sem pergunta, dizendo que aqui é só revisão de contrato que a pessoa já tem. Se ele respondeu "sim", "tenho" ou falou do financiamento/empréstimo dele (ex.: "minha moto no BV", "o do carro"), isso JÁ É a confirmação: chame tem_financiamento e NÃO pergunte de novo se ele tem ou se está pagando; siga para o tipo (se faltar) ou para os dados. Só se ele ainda não disse nada sobre isso, pergunte.' });
       if (avisoAceite) msgs.push({ role: 'system', content: 'Agora: o cliente acabou de ACEITAR no link. Comemore numa mensagem curta, diga que um especialista da equipe vai chamar ele aqui agora para seguir com o contrato, e chame passar_para_vendedor.' });
       if (/\[sistema\][^\n]*VENCEU/i.test(bruto)) msgs.push({ role: 'system', content: 'Agora: a proposta venceu sem o cliente decidir. Retome a conversa de forma leve, lembre quanto ele economiza por mês e ofereça uma proposta nova (enviar_proposta com novo=true) para ele aceitar.' });
       const CAMPOS = Object.keys(DADOS_CONTRATO);
@@ -382,6 +407,9 @@ module.exports = function criar({ ctx, log, previous }) {
               delete s.decisao;
               r = { ...r, aviso: 'Mande o link, diga que nele ele vê tudo e pode aceitar ou recusar, e que você fica aqui. NÃO passe para o vendedor agora: espere a decisão.' };
             }
+          } else if (fn === 'tem_financiamento') {
+            s.contrato_ativo = true;
+            r = { ok: true, aviso: 'Anotado. Continue: pergunte o tipo (se faltar) ou peça os dados/contrato. Não comente esta marcação.' };
           } else if (fn === 'consultar_propostas') {
             r = await api(meta.workspaceId, 'status', { telefone: so(meta.numero) });
             const ult = r.ok && r.propostas?.[0];
@@ -452,6 +480,12 @@ module.exports = function criar({ ctx, log, previous }) {
         if (chave === 'recusada' && !s.proposta) chave = 'curioso';
         if (avisoRecusa && !chave) chave = 'recusada';
         if (chave) { etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, chave, log); log(meta.numero, 'etiqueta: ' + etq().ETQ[chave].nome); }
+        // Qualificação: tem financiamento/empréstimo → Semi-Qualificado; sem nada para revisar → DESQUALIFICADO.
+        const qualif = saida.desqualificado ? 'desq' : (s.contrato_ativo || s.doc_lido || s.ultima_analise) ? 'semi' : null;
+        if (qualif && s.etq_qualif !== qualif) {
+          s.etq_qualif = qualif; await salvar();
+          etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, qualif, log); log(meta.numero, 'etiqueta: ' + etq().ETQ[qualif].nome);
+        }
       }
 
       if (saida.humano) {
