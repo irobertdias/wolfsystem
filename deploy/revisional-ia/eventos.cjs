@@ -53,7 +53,40 @@ async function acordar(ctx, ws, at, aviso, nomeCliente) {
   return true;
 }
 
+// ── Modo "só triagem": o vendedor escreveu na conversa → a Júlia para na hora ──
+// O lead já chega com vendedor (roleta na entrada) e a IA roda em paralelo só para a pergunta
+// de triagem. Qualquer mensagem do vendedor (de 'humano') trava IA/fluxo daquela conversa.
+let ultimaPausa = 0, triagem = { em: 0, canais: [] };
+async function pausarSeVendedorRespondeu(ctx) {
+  if (Date.now() - ultimaPausa < 5000) return; ultimaPausa = Date.now();
+  const db = ctx.supabase;
+  if (Date.now() - triagem.em > 300000) {
+    const { data: fl } = await db.from('fluxos').select('id,workspace_id,nos').eq('ativo', true).limit(2000);
+    const ids = (fl || []).filter((f) => (f.nos || []).some((n) => n.tipo === 'nicho_atendimento' && n.dados?.nicho === 'revisional' && n.dados?.so_triagem));
+    const wss = [...new Set(ids.map((f) => f.workspace_id))];
+    let canais = [];
+    if (wss.length) {
+      const { data: cx } = await db.from('conexoes').select('*').in('workspace_id', wss);
+      const idsF = new Set(ids.map((f) => Number(f.id)));
+      canais = (cx || []).filter((c) => c.modo === 'fluxo' && idsF.has(Number(c.fluxo_id || c.fluxoId))).map((c) => ({ ws: c.workspace_id, id: c.id }));
+    }
+    triagem = { em: Date.now(), canais };
+  }
+  for (const c of triagem.canais) {
+    const { data: msgs } = await db.from('mensagens').select('numero').eq('workspace_id', c.ws).eq('canal_id', c.id).eq('de', 'humano')
+      .gte('created_at', new Date(Date.now() - 180000).toISOString()).limit(200);
+    for (const numero of new Set((msgs || []).map((m) => m.numero))) {
+      const { data: at } = await db.from('atendimentos').select('id,atendente,bloqueado_ia,bloqueado_fluxo,bloqueado_typebot')
+        .eq('workspace_id', c.ws).eq('canal_id', c.id).eq('numero', numero).neq('status', 'resolvido').order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (!at || (at.bloqueado_ia && at.bloqueado_fluxo && at.bloqueado_typebot)) continue;
+      const { error } = await db.from('atendimentos').update({ bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true }).eq('id', at.id);
+      console.log(`[RevisionalIA triagem] ${c.ws} ${numero}: vendedor respondeu → Júlia pausada${error ? ' (erro: ' + error.message + ')' : ''} (${at.atendente || 'sem atendente'})`);
+    }
+  }
+}
+
 module.exports = async function eventosRevisionalIA(ctx) {
+  try { if (ctx.supabase) await pausarSeVendedorRespondeu(ctx); } catch (e) { console.error('[RevisionalIA triagem] pausa:', e.message); }
   if (Date.now() - ultimo < 20000) return; ultimo = Date.now();
   const db = ctx.supabase; if (!db || typeof ctx.executarFluxo !== 'function') return;
 

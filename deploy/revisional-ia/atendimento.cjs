@@ -284,7 +284,7 @@ module.exports = function criar({ ctx, log, previous }) {
       }
     }
     if ((await ctx.verificarBloqueioManualBot?.(meta.workspaceId, meta.canalId, meta.numero))?.bloqueado) return { parar: true };
-    const at = await ctx.supabase.from('atendimentos').select('status,nome').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
+    const at = await ctx.supabase.from('atendimentos').select('id,status,nome,created_at').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
     if (at.data?.status === 'resolvido') return { parar: true };
     const nomeContato = (() => { const x = String(at.data?.nome || '').trim(); return x && !/^\+?\d[\d\s()-]*$/.test(x) ? x.slice(0, 80) : undefined; })();
     const assistente = f.nos.find((n) => n.tipo === 'assistente_universal')?.dados || {};
@@ -330,6 +330,17 @@ module.exports = function criar({ ctx, log, previous }) {
     // ── Modo "só triagem" (nicho.so_triagem): a IA só pergunta se tem financiamento/empréstimo,
     //    põe a etiqueta (Semi-Qualificado / DESQUALIFICADO) e entrega para a roleta, sem responder mais.
     if (nicho.so_triagem) {
+      // O vendedor já escreveu nesta conversa → a Júlia não fala mais (a pausa também roda no tick de eventos).
+      if (at.data?.id) {
+        const { data: humano } = await ctx.supabase.from('mensagens').select('id').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero)
+          .eq('de', 'humano').gte('created_at', at.data.created_at).limit(1);
+        if (humano?.length) {
+          await ctx.supabase.from('atendimentos').update({ bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true }).eq('id', at.data.id);
+          s.pendentes = []; await salvar();
+          log(meta.numero, 'triagem: vendedor já respondeu → Júlia pausada');
+          return { parar: true };
+        }
+      }
       let tem = 'indefinido';
       if (s.contrato_ativo || s.doc_lido || s.ultima_analise || s.proposta) tem = 'sim';
       else if (/\[(?:img|file):/i.test(bruto)) tem = 'sim';

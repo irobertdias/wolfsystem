@@ -14,7 +14,8 @@ async function pular(db, ws, canalId) {
   const fluxoId = canal && (canal.fluxo_id || canal.fluxoId);
   if (canal && canal.modo === 'fluxo' && fluxoId) {
     const { data: f } = await db.from('fluxos').select('nos').eq('id', fluxoId).maybeSingle();
-    resultado = (f?.nos || []).some((n) => n.tipo === 'nicho_atendimento' && n.dados?.nicho === 'revisional');
+    // Modo "só triagem" (so_triagem): o lead vai à roleta já na chegada; a Júlia só faz a pergunta.
+    resultado = (f?.nos || []).some((n) => n.tipo === 'nicho_atendimento' && n.dados?.nicho === 'revisional' && !n.dados?.so_triagem);
   }
   cache.set(k, { em: Date.now(), pular: resultado });
   return resultado;
