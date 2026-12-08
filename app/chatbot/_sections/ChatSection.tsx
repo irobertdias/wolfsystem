@@ -3054,7 +3054,7 @@ export function ChatSection() {
     if (!atendimentoAtivo) return;
     const janela = window.open("", "_blank", "width=800,height=600");
     if (!janela) { notify("Pop-up bloqueado pelo navegador. Permita pop-ups deste site.", "aviso"); return; }
-    const linhas = historico.map(m => {
+    const linhas = historico.filter(m => m.de !== "sistema" || podeVerTudo).map(m => {
       const cls = m.de === "cliente" ? "cliente" : m.de === "bot" ? "bot" : m.de === "sistema" ? "sistema" : "atendente";
       const quem = m.de === "cliente" ? "Cliente" : m.de === "bot" ? "BOT" : m.de === "sistema" ? "Sistema" : "Atendente";
       const corpo = isAudioMsg(m.mensagem) ? "🎤 [Áudio]" : (m.mensagem || "").replace(/</g, "&lt;");
@@ -3937,6 +3937,8 @@ export function ChatSection() {
                       </div>
                     );
                     })();
+                    // Avisos do sistema (transferências, "BOT interrompido"…) só para dono/supervisor (chat_todos).
+                    if (msg.de === "sistema" && !podeVerTudo) return <Fragment key={chaveMensagem(msg)}>{sepDia}</Fragment>;
                     return <Fragment key={chaveMensagem(msg)}>{sepDia}{corpo}</Fragment>;
                   })}
               <div ref={chatBottomRef} />
