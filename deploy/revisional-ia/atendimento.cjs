@@ -236,6 +236,28 @@ async function vendedorDaRoleta(ctx, ws, fila) {
   try { return (await ctx.distribuirViaRoleta(ws, fila || '')) || (fila ? await ctx.distribuirViaRoleta(ws, '') : null) || null; }
   catch (e) { console.error('[RevisionalIA] roleta:', e.message); return null; }
 }
+/** Modo "só triagem": a resposta do cliente diz que tem financiamento/empréstimo ativo? sim | nao | indefinido */
+async function classificarTriagem({ apiKey, modelo, pergunta, resposta }) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: modelo, temperature: 0, response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: 'Escritório de revisão de contratos (revisional). Perguntamos ao cliente se ele JÁ TEM um financiamento (imóvel, carro, moto) ou empréstimo ativo, pagando parcelas. Classifique a resposta dele. Responda só JSON {"tem": "sim" | "nao" | "indefinido"}.\n- sim: confirma que tem (ex.: "sim", "tenho", "do carro", "consignado", manda contrato/boleto, fala do banco ou da parcela).\n- nao: não tem; quer fazer/contratar financiamento ou empréstimo novo; quer comprar casa/carro; consórcio; só quer crédito.\n- indefinido: não dá para saber (só "oi", pergunta outra coisa, áudio sem texto, etc.).' },
+          { role: 'user', content: `Pergunta: ${pergunta || '(saudação perguntando se tem financiamento ou empréstimo ativo)'}\nResposta do cliente: ${resposta}` },
+        ],
+      }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j?.error?.message || 'OpenAI ' + r.status);
+    const v = JSON.parse(j.choices[0].message.content || '{}').tem;
+    return ['sim', 'nao'].includes(v) ? v : 'indefinido';
+  } finally { clearTimeout(t); }
+}
+
 async function paraAguardando(ctx, meta, fila) {
   try {
     const { data: at } = await ctx.supabase.from('atendimentos').select('id,atendente').eq('workspace_id', meta.workspaceId).eq('numero', meta.numero).eq('canal_id', meta.canalId)
@@ -304,6 +326,39 @@ module.exports = function criar({ ctx, log, previous }) {
     if (!apiKey) { log(meta.numero, 'sem chave OpenAI no bloco Assistente'); return { aguardarInput: true }; }
 
     const bruto = s.pendentes.join('\n');
+
+    // ── Modo "só triagem" (nicho.so_triagem): a IA só pergunta se tem financiamento/empréstimo,
+    //    põe a etiqueta (Semi-Qualificado / DESQUALIFICADO) e entrega para a roleta, sem responder mais.
+    if (nicho.so_triagem) {
+      let tem = 'indefinido';
+      if (s.contrato_ativo || s.doc_lido || s.ultima_analise || s.proposta) tem = 'sim';
+      else if (/\[(?:img|file):/i.test(bruto)) tem = 'sim';
+      else {
+        const pergunta = [...s.historico].reverse().find((m) => m.role === 'assistant')?.content;
+        try { tem = await classificarTriagem({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta, resposta: bruto.slice(0, 1500) }); }
+        catch (e) { log(meta.numero, 'triagem: ' + e.message); }
+      }
+      // 1ª mensagem do cliente (ainda sem a pergunta): se ela já não responde, manda a saudação com a pergunta e espera.
+      if (!s.apresentou && tem === 'indefinido') {
+        const sd = saudacao();
+        const a = String(assistente.apresentacao || `Oi, ${sd}! 😊 Eu sou a ${assistente.nome || 'Júlia'}, assistente virtual${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra gente começar, me conta: você tem hoje algum financiamento de imóvel, de carro ou um empréstimo ativo?`);
+        await enviar(a); s.apresentou = true;
+        s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }, { role: 'assistant', content: a }].slice(-40);
+        s.pendentes = []; await salvar();
+        log(meta.numero, 'triagem: saudação com a pergunta');
+        return { aguardarInput: true };
+      }
+      const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
+      const chave = tem === 'sim' ? 'semi' : tem === 'nao' ? 'desq' : null;
+      if (chave) { s.etq_qualif = chave; await etq().marcar(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, chave).catch((e) => log(meta.numero, 'etiqueta ' + chave + ': ' + e.message)); }
+      s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }].slice(-40);
+      s.pendentes = [];
+      s.qualificado = { motivo: 'triagem: ' + tem, resumo: '', em: new Date().toISOString() };
+      await salvar();
+      const vendedor = await paraAguardando(ctx, meta, fila);
+      log(meta.numero, `triagem: tem financiamento = ${tem}${chave ? ' · etiqueta ' + etq().ETQ[chave].nome : ''} → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'} (${fila || 'sem fila'})`);
+      return { parar: true };
+    }
     const arquivosDaVez = [...bruto.matchAll(/\[(?:img|file):([^\]\r\n]+)\]/gi)].map((m) => m[1].trim());
     try {
       let entrada = bruto, imagens = [];
