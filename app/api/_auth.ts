@@ -81,21 +81,34 @@ export async function exigirModulo(acesso: AcessoWolf, coluna: string) {
   if (error) throw error;
   if ((cadastro as Record<string, unknown> | null)?.[coluna] !== true) throw falhar("Módulo não contratado para este workspace", 403);
 }
+// Um mesmo número pode ter mais de uma ficha (uma antiga resolvida e uma nova
+// aberta). Vale a ficha em andamento mais recente; se todas estão fechadas, a
+// mais recente. Quando não é do usuário, o erro diz com quem o lead está.
 export async function exigirAtendimentoDoUsuario(acesso: AcessoWolf, numero: string, canalId: string) {
   if (acesso.isSuperAdmin || acesso.isDono || acesso.isAdministrador || acesso.permissoes.chat_todos === true) return;
   exigirPermissao(acesso, "chat_proprio");
+  if (!numero || !canalId) throw falhar("Atendimento não identificado", 403);
   const { data, error } = await supabaseServer
     .from("atendimentos")
-    .select("id,atendente")
+    .select("id,atendente,status")
     .eq("workspace_id", acesso.workspaceId)
     .eq("numero", numero)
-    .eq("canal_id", canalId);
+    .eq("canal_id", canalId)
+    .order("id", { ascending: false })
+    .limit(20);
   if (error) throw error;
-
-  const pertenceAoUsuario = (data || []).some(
-    (item) => String(item.atendente || "").trim().toLowerCase() === acesso.email
-  );
-  if (!pertenceAoUsuario) throw falhar("Este atendimento não está atribuído ao seu usuário", 403);
+  const fichas = data || [];
+  const emailDe = (item: { atendente?: unknown }) => String(item.atendente || "").trim().toLowerCase();
+  const emAndamento = fichas.filter((item) => String(item.status || "").toLowerCase() !== "resolvido");
+  const comVendedor = (item: { atendente?: unknown }) => !["", "bot", "null"].includes(emailDe(item));
+  const vigente = emAndamento.find(comVendedor) || emAndamento[0] || fichas[0];
+  if (vigente && emailDe(vigente) === acesso.email) return;
+  if (!vigente) throw falhar("Este atendimento ainda não foi atribuído a ninguém. Clique em Assumir para atender.", 403);
+  const dono = emailDe(vigente);
+  if (!dono || dono === "bot" || dono === "null") throw falhar("Este atendimento ainda está com o robô/na fila, sem vendedor. Clique em Assumir para atender.", 403);
+  const { data: usuario } = await supabaseServer.from("usuarios_workspace").select("nome").eq("workspace_id", acesso.workspaceId).ilike("email", dono).limit(1).maybeSingle();
+  const nome = String(usuario?.nome || "").trim();
+  throw falhar(`Este atendimento está atribuído a ${nome ? `${nome} (${dono})` : dono}. Peça a transferência para você ou fale com o supervisor.`, 403);
 }
 
 export function exigirPermissao(acesso: AcessoWolf, ...alternativas: string[]) { if (acesso.isSuperAdmin || acesso.isDono || acesso.isAdministrador || alternativas.some((chave) => acesso.permissoes[chave] === true)) return; throw falhar("Sem permissão para esta ação", 403); }

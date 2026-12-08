@@ -711,6 +711,10 @@ export function ChatSection() {
   const traduzirErro = (err: any): string => {
     if (!err) return "Erro desconhecido. Tente novamente.";
     let msg = typeof err === "string" ? err : (err.message || err.error || JSON.stringify(err));
+    // Trava de atribuição: a mensagem do servidor já diz com quem o lead está.
+    const textoAtribuicao = String(msg);
+    const posAtribuicao = textoAtribuicao.indexOf("Este atendimento ");
+    if (posAtribuicao >= 0 && /^Este atendimento (está|ainda|não)/.test(textoAtribuicao.slice(posAtribuicao))) return textoAtribuicao.slice(posAtribuicao).split("\n")[0].replace(/["}\]]+$/, "");
     msg = String(msg).toLowerCase();
 
     // WhatsApp WebJS / Chromium zumbi

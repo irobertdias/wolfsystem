@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { autenticarWorkspace, exigirModulo, exigirPermissao, respostaErroAcesso, segredoInternoWolf, supabaseServer, type AcessoWolf } from "../_auth";
+import { autenticarWorkspace, exigirAtendimentoDoUsuario, exigirModulo, exigirPermissao, respostaErroAcesso, segredoInternoWolf, supabaseServer, type AcessoWolf } from "../_auth";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -67,9 +67,7 @@ async function exigirEscopoDoAtendimento(acesso: AcessoWolf, rota: string, body:
     const { data: mensagem } = await supabaseServer.from("mensagens").select("numero,canal_id").eq("id", body.mensagemId).eq("workspace_id", acesso.workspaceId).maybeSingle();
     numero = String(mensagem?.numero || ""); canalId = String(mensagem?.canal_id || "");
   }
-  if (!numero || !canalId) throw Object.assign(new Error("Atendimento não identificado"), { statusCode: 403 });
-  const { data: atendimento } = await supabaseServer.from("atendimentos").select("id,atendente").eq("workspace_id", acesso.workspaceId).eq("numero", numero).eq("canal_id", canalId).maybeSingle();
-  if (!atendimento || String(atendimento.atendente || "").toLowerCase() !== acesso.email) throw Object.assign(new Error("Este atendimento não está atribuído ao seu usuário"), { statusCode: 403 });
+  await exigirAtendimentoDoUsuario(acesso, numero, canalId);
 }
 function gerenciaTodasConexoesVoip(acesso: AcessoWolf) {
   return acesso.isSuperAdmin || acesso.isDono || acesso.isAdministrador || acesso.permissoes.voip_conexoes === true;
