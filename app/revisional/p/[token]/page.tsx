@@ -170,7 +170,9 @@ export default function PropostaRevisionalPage() {
 
   const imovel = proposta?.tipo === "imovel";
   const emprestimo = proposta?.tipo === "emprestimo";
-  const total = proposta ? Number(imovel ? proposta.resultado.diferenca_total : proposta.resultado.economia_total) || 0 : 0;
+  // Imóvel: destaque é a cobrança indevida já paga; se der zero (pagou pouco / sem extrato), mostra a economia.
+  const indevidaImovel = imovel && Number(proposta?.resultado.diferenca_total) > 0;
+  const total = proposta ? Number(indevidaImovel ? proposta.resultado.diferenca_total : proposta.resultado.economia_total) || 0 : 0;
   const totalAnimado = useContagem(total);
 
   async function baixarPdf() {
@@ -264,7 +266,7 @@ export default function PropostaRevisionalPage() {
             <div className="text-[13px] font-medium text-emerald-100">{primeiroNome ? `${primeiroNome}, identificamos` : "Identificamos"}</div>
             <div className="mt-1 text-[40px] font-black leading-none tracking-tight tabular-nums sm:text-[48px]"><span className="print:hidden">{brl(totalAnimado)}</span><span className="hidden print:inline">{brl(total)}</span></div>
             <div className="mt-2 text-[14px] text-emerald-50/90">
-              {imovel ? "em cobranças indevidas no seu financiamento imobiliário" : emprestimo ? "de economia no seu empréstimo" : "de economia no seu financiamento de veículo"} · <b className="text-white">{d.banco}</b>
+              {indevidaImovel ? "em cobranças indevidas no seu financiamento imobiliário" : imovel ? "de economia no seu financiamento imobiliário" : emprestimo ? "de economia no seu empréstimo" : "de economia no seu financiamento de veículo"} · <b className="text-white">{d.banco}</b>
             </div>
             <div className="mt-5 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
               {[["Cliente", proposta.cliente_nome], ["CPF/CNPJ", proposta.cliente_documento || "—"], ["Consultor", proposta.consultor_nome], ["Data", dataBR(proposta.criada_em)]].map(([k, v]) => (

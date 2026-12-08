@@ -55,6 +55,11 @@ function pagasPelaData(data: string, prazo: number) {
 /** Entrada da IA → dados do cálculo (mesmo método padrão do CRM: taxa média do Banco Central). */
 async function montar(b: any, ws: string) {
   const tipo: TipoRevisional = tipoRevisional(b.tipo);
+  // Prazo que não existe (ex.: cliente escreveu "420x" e "1200" e o número da parcela virou prazo).
+  const PRAZO_MAX = { imovel: 420, veiculo: 120, emprestimo: 180 };
+  if (Number(b.prazo) > PRAZO_MAX[tipo]) {
+    throw Object.assign(new Error(`Prazo de ${b.prazo} parcelas não existe para esse tipo (máximo ${PRAZO_MAX[tipo]}). Você trocou os números: releia o que o cliente escreveu (ex.: "420x" é o prazo; "1200" costuma ser o valor da parcela em reais). Chame de novo com prazo e parcela_atual certos; se não der para saber, pergunte ao cliente só isso.`), { amigavel: true });
+  }
   const cfg = await lerConfig(ws);
   const bruto: Record<string, unknown> = {
     banco: b.banco, valor_financiado: b.valor_financiado, parcela_atual: b.parcela_atual, prazo: b.prazo,

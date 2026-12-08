@@ -69,7 +69,8 @@ export async function gerarPdfProposta(p: PropostaPdf) {
   const imovel = p.tipo === "imovel";
   const emprestimo = p.tipo === "emprestimo";
   const empresa = p.empresa?.nome || "Wolf System";
-  const total = Number(imovel ? r.diferenca_total : r.economia_total) || 0;
+  const indevidaImovel = imovel && Number(r.diferenca_total) > 0;
+  const total = Number(indevidaImovel ? r.diferenca_total : r.economia_total) || 0;
   const parcelaAtual = Number(d.parcela_atual) || 0;
   const parcelaNova = Number(r.parcela_corrigida) || 0;
   const economiaParcela = Number(imovel ? r.diferenca_parcela : r.reducao_parcela) || 0;
@@ -177,7 +178,7 @@ export async function gerarPdfProposta(p: PropostaPdf) {
   fonte("normal", 11, C.verde100); texto(nome ? `${nome}, identificamos` : "Identificamos", M, 44);
   fonte("bold", 44, C.branco); texto(brl(total), M - 0.6, 62);
   fonte("normal", 10.5, C.verde100);
-  texto(imovel ? "em cobranças indevidas no seu financiamento imobiliário" : emprestimo ? "de economia no seu empréstimo" : "de economia no seu financiamento de veículo", M, 71);
+  texto(indevidaImovel ? "em cobranças indevidas no seu financiamento imobiliário" : imovel ? "de economia no seu financiamento imobiliário" : emprestimo ? "de economia no seu empréstimo" : "de economia no seu financiamento de veículo", M, 71);
   fonte("bold", 10.5, C.branco); texto(d.banco || "", M, 76.5);
   // validade
   pilula(`Válida até ${dataHoraBR(p.expira_em)}`, M, 89, C.ambar100, C.ambar800, 8);
