@@ -618,6 +618,10 @@ export function ChatSection() {
   // - "ultima_hora"     → atendimentos com updated_at ≥ now-1h
   // - "ultimos_15min"   → atendimentos com updated_at ≥ now-15min
   const [filtroTempo, setFiltroTempo] = useState<"tudo" | "sem_resposta" | "ultima_hora" | "ultimos_15min">("tudo");
+  // 📅 Data do lead (quando o atendimento entrou): hoje, ontem, 7/30 dias ou período escolhido
+  const [filtroDataLead, setFiltroDataLead] = useState<"todas" | "hoje" | "ontem" | "7d" | "30d" | "periodo">("todas");
+  const [dataLeadDe, setDataLeadDe] = useState("");
+  const [dataLeadAte, setDataLeadAte] = useState("");
 
   // 🆕 ═══════════════════════════════════════════════════════════════════════
   // BOTÃO ATUALIZAR — feedback visual de carregamento
@@ -2299,6 +2303,23 @@ export function ChatSection() {
       if (filtroTempo === "ultimos_15min" && (agora - ts) > 15 * 60 * 1000) return false;
       if (filtroTempo === "sem_resposta" && !(a.status === "pendente" && (!a.visualizado_em || a.atendente === "BOT" || !a.atendente))) return false;
     }
+    // 📅 Data do lead = quando o atendimento foi criado
+    if (filtroDataLead !== "todas") {
+      if (!a.created_at) return false;
+      const ts = new Date(a.created_at).getTime();
+      const hoje0 = new Date(); hoje0.setHours(0, 0, 0, 0);
+      const dia = 86400000;
+      let de = -Infinity, ate = Infinity;
+      if (filtroDataLead === "hoje") de = hoje0.getTime();
+      else if (filtroDataLead === "ontem") { de = hoje0.getTime() - dia; ate = hoje0.getTime(); }
+      else if (filtroDataLead === "7d") de = hoje0.getTime() - 6 * dia;
+      else if (filtroDataLead === "30d") de = hoje0.getTime() - 29 * dia;
+      else if (filtroDataLead === "periodo") {
+        if (dataLeadDe) de = new Date(dataLeadDe + "T00:00:00").getTime();
+        if (dataLeadAte) ate = new Date(dataLeadAte + "T00:00:00").getTime() + dia;
+      }
+      if (ts < de || ts >= ate) return false;
+    }
     return true;
   };
 
@@ -2351,7 +2372,7 @@ export function ChatSection() {
     })
     .filter(passaPeloFiltroPainel), ordemAtendimentos, conversasFixadas);
 
-  const contextoLista = JSON.stringify([abaConversa, ordemAtendimentos, busca, filtroFila, filtroAtendente, filtroEtiqueta, filtroCanal, filtroTempo, equipeId, wsId]);
+  const contextoLista = JSON.stringify([abaConversa, ordemAtendimentos, busca, filtroFila, filtroAtendente, filtroEtiqueta, filtroCanal, filtroTempo, filtroDataLead, dataLeadDe, dataLeadAte, equipeId, wsId]);
   const contextoListaRef = useRef(contextoLista);
   useLayoutEffect(() => {
     const lista = listaAtendimentosRef.current;
@@ -2365,7 +2386,7 @@ export function ChatSection() {
     posicaoListaRef.current = capturarPosicaoLista(lista, atendimentoAtivo?.id);
   });
 
-  const temFiltroAtivo = filtroFila !== "todas" || filtroAtendente !== "todos" || filtroEtiqueta !== "todas" || filtroCanal !== "todos" || filtroTempo !== "tudo";
+  const temFiltroAtivo = filtroFila !== "todas" || filtroAtendente !== "todos" || filtroEtiqueta !== "todas" || filtroCanal !== "todos" || filtroTempo !== "tudo" || filtroDataLead !== "todas";
 
   const enviarMensagem = async (texto?: unknown) => {
     const textoEnviar = typeof texto === "string" ? texto : mensagem;
@@ -2947,7 +2968,14 @@ export function ChatSection() {
     } catch (e: any) { notify(traduzirErro(e), "erro"); }
   };
 
-  const limparFiltros = () => { setFiltroFila("todas"); setFiltroAtendente("todos"); setFiltroEtiqueta("todas"); setFiltroCanal("todos"); setFiltroTempo("tudo"); };
+  const limparFiltros = () => { setFiltroFila("todas"); setFiltroAtendente("todos"); setFiltroEtiqueta("todas"); setFiltroCanal("todos"); setFiltroTempo("tudo"); setFiltroDataLead("todas"); setDataLeadDe(""); setDataLeadAte(""); };
+  // 📅 "08/12 09:14" (com ano se não for o ano atual)
+  const dataDoLead = (iso?: string | null) => {
+    if (!iso) return "";
+    const d = new Date(iso); if (isNaN(d.getTime())) return "";
+    const mesmoAno = d.getFullYear() === new Date().getFullYear();
+    return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", ...(mesmoAno ? {} : { year: "2-digit" }) }) + " " + d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  };
 
   const abrirAtendimento = async (a: Atendimento) => {
     setAtendimentoAtivo(a);
@@ -3139,6 +3167,25 @@ export function ChatSection() {
               <option value="ultima_hora">Última hora</option>
               <option value="ultimos_15min">Últimos 15 minutos</option>
             </select>
+            {/* 📅 Data do lead (quando entrou) */}
+            <select value={filtroDataLead} onChange={e => setFiltroDataLead(e.target.value as any)} style={{ ...inputSm, background: ehClaro ? "#ffffff" : "#D1FAE5", border: ehClaro ? `1px solid ${tema.bordaSutil}` : "none", color: tema.textoForte }}>
+              <option value="todas">📅 Leads de qualquer data</option>
+              <option value="hoje">📅 Leads de hoje</option>
+              <option value="ontem">📅 Leads de ontem</option>
+              <option value="7d">📅 Leads dos últimos 7 dias</option>
+              <option value="30d">📅 Leads dos últimos 30 dias</option>
+              <option value="periodo">📅 Escolher período…</option>
+            </select>
+            {filtroDataLead === "periodo" && (
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <label style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3, fontSize: 11, color: tema.textoFraco, fontWeight: 700 }}>De
+                  <input type="date" value={dataLeadDe} max={dataLeadAte || undefined} onChange={e => setDataLeadDe(e.target.value)} style={{ ...inputSm, background: ehClaro ? "#ffffff" : "#D1FAE5", border: ehClaro ? `1px solid ${tema.bordaSutil}` : "none", color: tema.textoForte }} />
+                </label>
+                <label style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3, fontSize: 11, color: tema.textoFraco, fontWeight: 700 }}>Até
+                  <input type="date" value={dataLeadAte} min={dataLeadDe || undefined} onChange={e => setDataLeadAte(e.target.value)} style={{ ...inputSm, background: ehClaro ? "#ffffff" : "#D1FAE5", border: ehClaro ? `1px solid ${tema.bordaSutil}` : "none", color: tema.textoForte }} />
+                </label>
+              </div>
+            )}
             {canais.length > 1 && (
               <select value={filtroCanal} onChange={e => setFiltroCanal(e.target.value)} style={{ ...inputSm, background: ehClaro ? "#ffffff" : "#D1FAE5", border: ehClaro ? `1px solid ${tema.bordaSutil}` : "none", color: tema.textoForte }}>
                 <option value="todos">Todos os canais</option>
@@ -3284,6 +3331,11 @@ export function ChatSection() {
                     <p style={{ color: "#94A3B8", fontSize: 11.5, margin: "0 0 3px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {numeroSanitizado(a.numero)}{a.canal_id && <span style={{ color: "#64748B" }}> • {iconeCanal(a.canal_id, a.origem)} {nomeDoCanal(a.canal_id, a.origem)}</span>}
                     </p>
+                    {a.created_at && (
+                      <p title={`Lead entrou em ${new Date(a.created_at).toLocaleString("pt-BR")}`} style={{ margin: "0 0 3px", fontSize: 11.5, color: "#475569", fontWeight: 700, display: "flex", alignItems: "center", gap: 4 }}>
+                        <span aria-hidden="true">📅</span> Lead: {dataDoLead(a.created_at)}
+                      </p>
+                    )}
                     <p style={{ color: temNaoLidas ? "#0F172A" : "#475569", fontSize: 13, fontWeight: temNaoLidas ? 700 : 500, margin: "0 0 6px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {isAudioMsg(a.mensagem) ? "Mensagem de áudio" : a.mensagem}
                     </p>
