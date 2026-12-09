@@ -19,6 +19,14 @@ export async function GET(request: NextRequest) {
   try {
     const acesso = await autenticarWorkspace(request, request.nextUrl.searchParams.get("workspace") || "");
     await exigirRevisional(acesso);
+    // ?so_config=1: só os modelos de documentos e honorários (contrato avulso na tela de Contratos).
+    if (request.nextUrl.searchParams.get("so_config") === "1") {
+      const [config, crm] = await Promise.all([lerConfig(acesso.workspaceId), lerConfigCrm(acesso.workspaceId)]);
+      return NextResponse.json({
+        success: true, config, crm,
+        usuario: { email: acesso.email, nome: String(acesso.user.user_metadata?.nome || acesso.user.user_metadata?.full_name || "") },
+      }, { headers: SEM_CACHE });
+    }
     let query = supabaseServer
       .from("revisional_propostas")
       .select("id,numero,token,tipo,status,cliente_nome,cliente_documento,cliente_telefone,consultor_nome,consultor_email,resultado,dados,empresa,expira_em,visualizada_em,visualizacoes,respondida_em,motivo_recusa,created_at")

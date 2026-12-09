@@ -36,7 +36,30 @@ const CAMPO_DADO: Record<string, { rotulo: string; placeholder?: string; opcoes?
   prazo: { rotulo: "Nº de parcelas do financiamento", placeholder: "Ex.: 48" },
   parcela_atual: { rotulo: "Valor da parcela do financiamento" },
   parcela_atual_extenso: { rotulo: "Parcela por extenso", largo: true },
+  // contrato avulso (sem proposta): o vendedor completa o que viria da análise
+  cliente_nome: { rotulo: "Nome do cliente", largo: true },
+  cliente_cpf: { rotulo: "CPF/CNPJ do cliente", placeholder: "000.000.000-00" },
+  cliente_telefone: { rotulo: "Telefone do cliente", placeholder: "(00) 00000-0000" },
+  empresa_endereco: { rotulo: "Endereço da empresa", largo: true },
+  tipo_financiamento: { rotulo: "Tipo do contrato", placeholder: "Ex.: financiamento de veículo (Onix, 2021)", largo: true, sugestoes: ["financiamento de veículo", "financiamento imobiliário", "financiamento de máquinas", "capital de giro"] },
+  valor_financiado: { rotulo: "Valor financiado", placeholder: "R$ 0,00" },
+  parcelas_pagas: { rotulo: "Parcelas já pagas", placeholder: "Ex.: 12" },
+  parcela_corrigida: { rotulo: "Parcela corrigida (análise)", placeholder: "R$ 0,00" },
+  beneficio_estimado: { rotulo: "Benefício estimado", placeholder: "R$ 0,00" },
+  parcela_balao: { rotulo: "Parcela balão", placeholder: "R$ 0,00 ou não há" },
+  parcela_balao_corrigida: { rotulo: "Parcela balão corrigida", placeholder: "R$ 0,00 ou não há" },
+  intencao_quitacao: { rotulo: "Quer quitar o contrato?", opcoes: ["sim", "não"] },
+  numero_proposta: { rotulo: "Nº da proposta (se houver)", placeholder: "—" },
+  honorarios_percentual: { rotulo: "% de êxito", placeholder: "Ex.: 30% (por cento)" },
+  honorarios_entrada: { rotulo: "Entrada dos honorários", placeholder: "R$ 0,00 (sem entrada)" },
+  consultor: { rotulo: "Consultor" },
 };
+// Tipo do contrato no avulso: escolhe a notificação certa no "Enviar todos" e sugere a minuta.
+const TIPO_AVULSO: { v: "veiculo" | "imovel" | "emprestimo"; rotulo: string; texto: string }[] = [
+  { v: "veiculo", rotulo: "Veículo / máquinas", texto: "financiamento de veículo" },
+  { v: "imovel", rotulo: "Imóvel", texto: "financiamento imobiliário" },
+  { v: "emprestimo", rotulo: "Empréstimo / capital de giro", texto: "" },
+];
 // Campos em R$: digita o valor e o extenso se preenche sozinho.
 const CAMPO_MOEDA: Record<string, string> = { honorarios_valor: "honorarios_valor_extenso", parcela_atual: "parcela_atual_extenso" };
 import { lerPdfAssinado, nomePdfAssinado } from "../../lib/contrato-pdf";
@@ -282,8 +305,66 @@ export default function ContratosPage() {
   const digitadosContratoRef = useRef<Record<string, string>>({});
   const revisionalTratada = useRef(false);
 
+  // ─── Documentos do escritório no contrato avulso (workspaces do Revisional) ───
+  // Mesma escolha de minutas do "Gerar contrato" da proposta; os dados que viriam da análise
+  // ficam como caixinhas no popup "Dados do contrato".
+  type ModelosEscritorio = { modelos: ReturnType<typeof modelosDoWorkspace>; crm: any; usuario: string };
+  const [modelosEsc, setModelosEsc] = useState<ModelosEscritorio | null>(null);
+  const [modeloAvulso, setModeloAvulso] = useState<{ idx: number; tipo: "veiculo" | "imovel" | "emprestimo" }>({ idx: 0, tipo: "veiculo" });
+  const modelosCarregados = useRef(false);
+  const voltarAoFormRef = useRef(false);
+  async function carregarModelosEscritorio() {
+    if (modelosCarregados.current) return;
+    modelosCarregados.current = true;
+    try {
+      const r = await fetch(`/api/revisional/propostas?workspace=${encodeURIComponent(workspaceId)}&so_config=1`, {
+        cache: "no-store", headers: { Authorization: `Bearer ${(await supabase.auth.getSession()).data.session?.access_token || ""}` },
+      });
+      if (!r.ok) return; // workspace sem Revisional: fica só o texto livre
+      const d = await r.json();
+      const lista = (d.crm?.modelos_contrato || []).length ? modelosDoWorkspace(d.crm) : [];
+      if (!lista.length) return;
+      setModelosEsc({ modelos: lista, crm: d.crm || {}, usuario: d.usuario?.nome || "" });
+      setModeloAvulso({ idx: modeloSugerido(lista, "veiculo"), tipo: "veiculo" });
+    } catch { /* sem modelos */ }
+  }
+  function usarModeloAvulso() {
+    if (!modelosEsc) return;
+    const { modelos, crm, usuario } = modelosEsc;
+    const tipo = modeloAvulso.tipo;
+    const empresa = empresas.find(e => e.id === formContrato.empresa_id);
+    const pct = Number(crm.honorarios_exito ?? 0);
+    const entrada = crm.honorarios_entrada;
+    const vars: Record<string, string> = {
+      empresa_nome: empresa?.razao_social || empresa?.nome_fantasia || "",
+      empresa_cnpj: empresa?.cnpj ? formatarCnpj(empresa.cnpj) : "",
+      empresa_endereco: empresa?.endereco_completo || "",
+      tipo_financiamento: TIPO_AVULSO.find(t => t.v === tipo)?.texto || "",
+      honorarios_percentual: pct ? `${pct.toLocaleString("pt-BR")}% (por cento)` : "",
+      honorarios_entrada: entrada !== undefined && entrada !== null ? (Number(entrada) > 0 ? Number(entrada).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "R$ 0,00 (sem entrada)") : "",
+      consultor: usuario,
+    };
+    const preencher = (texto: string) => aplicarModelo(texto, vars);
+    const alternativas: EscolhaModelo["alternativas"] = modelos.map(m => ({ nome: m.nome, descricao: m.descricao, conteudo: preencher(m.texto) }));
+    if (modelos.length > 2) alternativas.push({
+      nome: "Enviar todos os documentos", todos: true,
+      descricao: "Todos num envio só, cada documento numa página. Contrato e notificação extrajudicial vão só os do tipo escolhido.",
+      conteudo: preencher(juntarModelos(modelos, tipo)),
+    });
+    const idx = Math.min(modeloAvulso.idx, alternativas.length - 1);
+    const alt = alternativas[idx];
+    voltarAoFormRef.current = true;   // "Cancelar" no popup volta para este formulário
+    abrirDadosPendentes(
+      { ...formContrato, conteudo: alt.conteudo, titulo: alt.todos ? "Contrato e documentos" : alt.nome, pdf_base64: "", pdf_nome: "" },
+      { alternativas, idx },
+      { valores: { cliente_email: formContrato.email || "", parcela_balao: "não há", parcela_balao_corrigida: "não há", intencao_quitacao: "não", numero_proposta: "—" }, nums: {} },
+    );
+  }
+
   async function abrirNovoContrato(preenchido?: Partial<FormContrato>, escolha?: EscolhaModelo) {
     setErro(""); setEditando(null);
+    void carregarModelosEscritorio();
+    voltarAoFormRef.current = false;
     try {
       const response = await requisicao(`/api/contratos/clientes?workspaceId=${encodeURIComponent(workspaceId)}`);
       const data = await response.json();
@@ -361,7 +442,12 @@ export default function ContratosPage() {
     const conteudo = aplicarModelo(dadosPend.form.conteudo, Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x).trim()])));
     // Guarda o que o vendedor digitou: vai para o cadastro do cliente (ficha da Pré-Venda).
     digitadosContratoRef.current = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x ?? "").trim()]).filter(([, x]) => x));
-    setFormContrato({ ...dadosPend.form, conteudo, email });
+    // avulso: o que foi digitado no popup completa o formulário (nome, CPF, telefone)
+    const f = dadosPend.form;
+    setFormContrato({ ...f, conteudo, email,
+      nome: f.nome || String(v.cliente_nome || "").trim(),
+      cpf: f.cpf || String(v.cliente_cpf || "").replace(/\D/g, ""),
+      telefone: f.telefone || String(v.cliente_telefone || "").replace(/\D/g, "") });
     setDadosPend(null);
     setErro("");
     setCriando(true);
@@ -712,7 +798,7 @@ export default function ContratosPage() {
 
       {dadosPend && (() => {
         const set = (k: string, val: string) => setDadosPend(d => d && ({ ...d, erro: "", valores: { ...d.valores, [k]: val } }));
-        const ordem = ["cliente_email", "cliente_nacionalidade", "cliente_estado_civil", "cliente_profissao", "cliente_rg", "cliente_cep", "cliente_endereco", "banco", "numero_contrato_banco", "veiculo_modelo", "veiculo_ano", "veiculo_placa", "prazo", "parcela_atual", "parcela_atual_extenso", "honorarios_valor", "honorarios_valor_extenso", "forma_pagamento", "cartao_bandeira", "cartao_final"];
+        const ordem = ["cliente_nome", "cliente_cpf", "cliente_telefone", "cliente_email", "cliente_nacionalidade", "cliente_estado_civil", "cliente_profissao", "cliente_rg", "cliente_cep", "cliente_endereco", "banco", "numero_contrato_banco", "veiculo_modelo", "veiculo_ano", "veiculo_placa", "prazo", "parcela_atual", "parcela_atual_extenso", "honorarios_valor", "honorarios_valor_extenso", "forma_pagamento", "cartao_bandeira", "cartao_final"];
         const campos = ["cliente_email", ...dadosPend.chaves].sort((a, b) => (ordem.indexOf(a) + 1 || 99) - (ordem.indexOf(b) + 1 || 99));
         const inp: React.CSSProperties = { width: "100%", boxSizing: "border-box", height: 44, borderRadius: 12, border: "1px solid #E6ECEA", background: "#F7FAF9", padding: "0 12px", fontSize: 14, fontWeight: 600, color: "#0F172A", outline: "none" };
         return (
@@ -775,7 +861,7 @@ export default function ContratosPage() {
               </div>
               {dadosPend.erro && <div style={{ margin: "0 24px", background: "#FEF2F2", color: "#B91C1C", borderRadius: 12, padding: "10px 14px", fontSize: 13, fontWeight: 700 }}>{dadosPend.erro}</div>}
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, padding: "16px 24px 22px" }}>
-                <button onClick={() => setDadosPend(null)} style={{ height: 44, borderRadius: 12, border: "1px solid #E6ECEA", background: "#fff", padding: "0 18px", fontWeight: 800, color: "#475569", cursor: "pointer" }}>Cancelar</button>
+                <button onClick={() => { setDadosPend(null); if (voltarAoFormRef.current) setCriando(true); }} style={{ height: 44, borderRadius: 12, border: "1px solid #E6ECEA", background: "#fff", padding: "0 18px", fontWeight: 800, color: "#475569", cursor: "pointer" }}>Cancelar</button>
                 <button onClick={confirmarDadosPendentes} style={{ height: 44, borderRadius: 12, border: 0, background: "linear-gradient(135deg,var(--w-500),var(--w-600) 60%,var(--w-700))", padding: "0 22px", fontWeight: 900, color: "#fff", cursor: "pointer", boxShadow: "0 12px 24px -12px rgba(5,150,105,.8)" }}>Continuar para o contrato →</button>
               </div>
             </div>
@@ -878,6 +964,38 @@ export default function ContratosPage() {
                     <OpcoesAssinaturaEditor titulo="Etapas deste participante" valor={participante.assinatura_opcoes} onChange={valor => atualizarParticipante(participante.id_local, { assinatura_opcoes: valor })}/>
                   </div>)}
             </section>
+            {!editando && modelosEsc && (
+              <section className={styles.full + " " + styles.participantsBox}>
+                <b>Documentos do escritório</b>
+                <p>Escolha a minuta (ou todos os documentos) e preencha os dados do cliente. O texto do contrato sai pronto.</p>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
+                  {TIPO_AVULSO.map(t => (
+                    <button key={t.v} type="button" onClick={() => setModeloAvulso(m => ({ tipo: t.v, idx: m.idx < modelosEsc.modelos.length ? modeloSugerido(modelosEsc.modelos, t.v) : m.idx }))}
+                      style={{ minHeight: 36, borderRadius: 10, padding: "6px 12px", fontSize: 13, fontWeight: 800, cursor: "pointer",
+                        border: modeloAvulso.tipo === t.v ? "2px solid var(--w-600)" : "1px solid #E6ECEA", background: modeloAvulso.tipo === t.v ? "var(--w-50)" : "#fff", color: modeloAvulso.tipo === t.v ? "var(--w-700)" : "#475569" }}>
+                      {t.rotulo}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {[...modelosEsc.modelos.map(m => ({ nome: m.nome, descricao: m.descricao, todos: false })), ...(modelosEsc.modelos.length > 2 ? [{ nome: "Enviar todos os documentos", descricao: "Todos num envio só, cada um numa página (notificação só a do tipo escolhido).", todos: true }] : [])].map((a, i) => {
+                    const sel = i === modeloAvulso.idx;
+                    return (
+                      <button key={i} type="button" onClick={() => setModeloAvulso(m => ({ ...m, idx: i }))}
+                        style={{ flex: a.todos ? "1 1 100%" : "1 1 200px", minHeight: 44, borderRadius: 12, cursor: "pointer", padding: "8px 14px", fontSize: 13.5, fontWeight: 800, textAlign: "left",
+                          border: sel ? "2px solid var(--w-600)" : a.todos ? "1.5px dashed var(--w-400, #34d399)" : "1px solid #E6ECEA", background: sel ? "var(--w-50)" : "#fff", color: sel ? "var(--w-700)" : "#475569" }}>
+                        {sel ? "● " : "○ "}{a.nome}
+                        {a.descricao && <span style={{ display: "block", marginTop: 3, fontSize: 12, fontWeight: 500, color: sel ? "var(--w-700)" : "#94a3b8", lineHeight: 1.35 }}>{a.descricao}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button type="button" className={styles.newButton} style={{ marginTop: 10 }} disabled={!formContrato.empresa_id} onClick={usarModeloAvulso}>
+                  Preencher os dados do documento →
+                </button>
+                {!formContrato.empresa_id && <small>Escolha a empresa responsável antes.</small>}
+              </section>
+            )}
             <label className={styles.full}>Título do contrato<input value={formContrato.titulo} onChange={e => setFormContrato({ ...formContrato, titulo: e.target.value })}/></label>
             <label className={styles.full}>Texto do contrato<textarea rows={10} disabled={!!formContrato.pdf_base64} value={formContrato.conteudo} onChange={e => setFormContrato({ ...formContrato, conteudo: e.target.value })} placeholder="Digite as cláusulas do contrato. O sistema gerará o PDF automaticamente."/></label>
             <label className={`${styles.full} ${styles.fileLabel}`}>Ou utilize um PDF pronto<input type="file" accept="application/pdf" onChange={e => carregarPdf(e.target.files?.[0])}/><span>{formContrato.pdf_nome || "Nenhum PDF selecionado"}</span>{formContrato.pdf_base64 && <button type="button" onClick={() => setFormContrato({ ...formContrato, pdf_base64: "", pdf_nome: "" })}>Remover PDF</button>}</label>
