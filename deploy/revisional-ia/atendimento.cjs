@@ -104,7 +104,19 @@ function listaDocumentos(nicho, tipo) {
   return [...base, 'Contrato (ou carnê/boletos)'];
 }
 
+// nicho.sem_emprestimo (Click/Aprove, 09/12): só FINANCIAMENTO (imóvel, veículo, caminhão, máquinas
+// rurais/equipamentos). Empréstimo de qualquer tipo (pessoal, consignado, capital de giro) → não qualificado.
+const SO_FINANCIAMENTO = [
+  ['- SIM: financiamento de veículo (carro, moto, caminhão), empréstimo pessoal, consignado, financiamento imobiliário pelos bancos (SFH, SBPE etc.).',
+    '- SIM: SÓ FINANCIAMENTO: de veículo (carro, moto, caminhão), de máquinas rurais/agrícolas e equipamentos (trator, colheitadeira etc., use tipo veiculo), e imobiliário pelos bancos (SFH, SBPE etc.).\n- NÃO ATENDEMOS EMPRÉSTIMO de nenhum tipo (pessoal, consignado, INSS, capital de giro, crédito pessoal, empréstimo no banco). Se o cliente só tem empréstimo: numa mensagem curta e gentil, sem pergunta, diga que no momento o escritório trabalha só com revisão de FINANCIAMENTO (imóvel, veículo ou máquinas) e chame nao_qualificado (etiqueta nao_tem_revisional). Não simule empréstimo.'],
+  ['se ele tem hoje algum financiamento de imóvel, de carro/moto ou empréstimo ativo.', 'se ele tem hoje algum financiamento ativo de imóvel, de veículo (carro, moto, caminhão) ou de máquinas.'],
+  ['qual é (casa, carro/moto ou empréstimo)', 'qual é (casa, veículo ou máquina)'],
+];
 function instrucoes(assistente, nicho, cfg) {
+  const texto = instrucoesBase(assistente, nicho, cfg);
+  return nicho.sem_emprestimo ? SO_FINANCIAMENTO.reduce((t, [de, para]) => t.split(de).join(para), texto) : texto;
+}
+function instrucoesBase(assistente, nicho, cfg) {
   const nome = assistente.nome || 'a consultora virtual';
   const empresa = cfg.empresa || assistente.empresa || 'o escritório';
   return [
@@ -238,7 +250,8 @@ async function vendedorDaRoleta(ctx, ws, fila) {
   catch (e) { console.error('[RevisionalIA] roleta:', e.message); return null; }
 }
 /** Modo "só triagem": a resposta do cliente diz que tem financiamento/empréstimo ativo? sim | nao | indefinido */
-async function classificarTriagem({ apiKey, modelo, pergunta, resposta }) {
+const TRIAGEM_SO_FINANCIAMENTO = 'Escritório de revisão de contratos (revisional) que atende SÓ FINANCIAMENTO já contratado: imóvel, veículo (carro, moto, caminhão) ou máquinas rurais/agrícolas e equipamentos. EMPRÉSTIMO NÃO É ATENDIDO. Classifique a resposta do cliente. Responda só JSON {"tem": "sim" | "nao" | "indefinido"}.\n- sim: confirma que tem financiamento ativo (ex.: "sim", "tenho", "do carro", "da casa", "do trator", manda contrato/boleto de financiamento, fala do banco ou da parcela do financiamento).\n- nao: só tem EMPRÉSTIMO (pessoal, consignado, INSS, capital de giro, crédito no banco, "empréstimo"); não tem nada; quer fazer/contratar financiamento ou empréstimo novo; quer comprar casa/carro; consórcio; cartão; só quer crédito.\n- indefinido: não dá para saber (só "oi", pergunta outra coisa, áudio sem texto, etc.).';
+async function classificarTriagem({ apiKey, modelo, pergunta, resposta, soFinanciamento = false }) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
   try {
     const r = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -247,7 +260,7 @@ async function classificarTriagem({ apiKey, modelo, pergunta, resposta }) {
       body: JSON.stringify({
         model: modelo, temperature: 0, response_format: { type: 'json_object' },
         messages: [
-          { role: 'system', content: 'Escritório de revisão de contratos (revisional). Perguntamos ao cliente se ele JÁ TEM um financiamento (imóvel, carro, moto) ou empréstimo ativo, pagando parcelas. Classifique a resposta dele. Responda só JSON {"tem": "sim" | "nao" | "indefinido"}.\n- sim: confirma que tem (ex.: "sim", "tenho", "do carro", "consignado", manda contrato/boleto, fala do banco ou da parcela).\n- nao: não tem; quer fazer/contratar financiamento ou empréstimo novo; quer comprar casa/carro; consórcio; só quer crédito.\n- indefinido: não dá para saber (só "oi", pergunta outra coisa, áudio sem texto, etc.).' },
+          { role: 'system', content: soFinanciamento ? TRIAGEM_SO_FINANCIAMENTO : 'Escritório de revisão de contratos (revisional). Perguntamos ao cliente se ele JÁ TEM um financiamento (imóvel, carro, moto) ou empréstimo ativo, pagando parcelas. Classifique a resposta dele. Responda só JSON {"tem": "sim" | "nao" | "indefinido"}.\n- sim: confirma que tem (ex.: "sim", "tenho", "do carro", "consignado", manda contrato/boleto, fala do banco ou da parcela).\n- nao: não tem; quer fazer/contratar financiamento ou empréstimo novo; quer comprar casa/carro; consórcio; só quer crédito.\n- indefinido: não dá para saber (só "oi", pergunta outra coisa, áudio sem texto, etc.).' },
           { role: 'user', content: `Pergunta: ${pergunta || '(saudação perguntando se tem financiamento ou empréstimo ativo)'}\nResposta do cliente: ${resposta}` },
         ],
       }),
@@ -318,7 +331,7 @@ module.exports = function criar({ ctx, log, previous }) {
     if (!s.pendentes.length) {
       if (!s.apresentou) {
         const sd = saudacao();
-        const a = String(assistente.apresentacao || `Oi, ${sd}! 😊 Eu sou a ${assistente.nome || 'Júlia'}, assistente virtual${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra gente começar, me conta: você tem hoje algum financiamento de imóvel, de carro ou um empréstimo ativo?`);
+        const a = String(assistente.apresentacao || `Oi, ${sd}! 😊 Eu sou a ${assistente.nome || 'Júlia'}, assistente virtual${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra gente começar, me conta: ${nicho.sem_emprestimo ? 'você tem hoje algum financiamento de imóvel, de veículo ou de máquinas?' : 'você tem hoje algum financiamento de imóvel, de carro ou um empréstimo ativo?'}`);
         await enviar(a); s.apresentou = true; s.historico.push({ role: 'assistant', content: a }); await salvar();
       }
       return { aguardarInput: true };
@@ -352,13 +365,13 @@ module.exports = function criar({ ctx, log, previous }) {
       else if (/\[(?:img|file):/i.test(bruto)) tem = 'sim';
       else {
         const pergunta = [...s.historico].reverse().find((m) => m.role === 'assistant')?.content;
-        try { tem = await classificarTriagem({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta, resposta: bruto.slice(0, 1500) }); }
+        try { tem = await classificarTriagem({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta, resposta: bruto.slice(0, 1500), soFinanciamento: !!nicho.sem_emprestimo }); }
         catch (e) { log(meta.numero, 'triagem: ' + e.message); }
       }
       // 1ª mensagem do cliente (ainda sem a pergunta): se ela já não responde, manda a saudação com a pergunta e espera.
       if (!s.apresentou && tem === 'indefinido') {
         const sd = saudacao();
-        const a = String(assistente.apresentacao || `Oi, ${sd}! 😊 Eu sou a ${assistente.nome || 'Júlia'}, assistente virtual${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra gente começar, me conta: você tem hoje algum financiamento de imóvel, de carro ou um empréstimo ativo?`);
+        const a = String(assistente.apresentacao || `Oi, ${sd}! 😊 Eu sou a ${assistente.nome || 'Júlia'}, assistente virtual${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra gente começar, me conta: ${nicho.sem_emprestimo ? 'você tem hoje algum financiamento de imóvel, de veículo ou de máquinas?' : 'você tem hoje algum financiamento de imóvel, de carro ou um empréstimo ativo?'}`);
         await enviar(a); s.apresentou = true;
         s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }, { role: 'assistant', content: a }].slice(-40);
         s.pendentes = []; await salvar();
@@ -440,6 +453,7 @@ module.exports = function criar({ ctx, log, previous }) {
       if (!s.contrato_ativo && !s.doc_lido && !s.ultima_analise && !s.proposta && !/^\[sistema\]/i.test(bruto.trim())) msgs.push({ role: 'system', content: 'FUNIL: o cliente ainda não confirmou que TEM um financiamento/empréstimo ativo. Se a mensagem dele diz que não tem, que quer fazer/pegar financiamento ou empréstimo, comprar casa/carro, ou fala de consórcio → chame nao_qualificado (etiqueta nao_tem_revisional) AGORA, com uma mensagem curta, sem pergunta, dizendo que aqui é só revisão de contrato que a pessoa já tem. Se ele respondeu "sim", "tenho" ou falou do financiamento/empréstimo dele (ex.: "minha moto no BV", "o do carro"), isso JÁ É a confirmação: chame tem_financiamento e NÃO pergunte de novo se ele tem ou se está pagando; siga para o tipo (se faltar) ou para os dados. Só se ele ainda não disse nada sobre isso, pergunte.' });
       if (avisoAceite) msgs.push({ role: 'system', content: 'Agora: o cliente acabou de ACEITAR no link. Comemore numa mensagem curta, diga que um especialista da equipe vai chamar ele aqui agora para seguir com o contrato, e chame passar_para_vendedor.' });
       if (/\[sistema\][^\n]*VENCEU/i.test(bruto)) msgs.push({ role: 'system', content: 'Agora: a proposta venceu sem o cliente decidir. Retome a conversa de forma leve, lembre quanto ele economiza por mês e ofereça uma proposta nova (enviar_proposta com novo=true) para ele aceitar.' });
+      if (nicho.sem_emprestimo) msgs.push({ role: 'system', content: 'REGRA DO ESCRITÓRIO (vale acima do roteiro): atendemos SÓ FINANCIAMENTO já contratado: imóvel, veículo (carro, moto, caminhão) ou máquinas rurais/equipamentos (use tipo veiculo). EMPRÉSTIMO de qualquer tipo (pessoal, consignado, INSS, capital de giro) NÃO é atendido: se o cliente só tem empréstimo, diga numa mensagem curta e gentil, sem pergunta, que no momento o escritório trabalha só com revisão de financiamento, e chame nao_qualificado (etiqueta nao_tem_revisional). Nunca pergunte ao cliente se ele tem empréstimo.' });
       if (noite) msgs.push({ role: 'system', content: 'ESTILO AGORA (vale acima de tudo): seja breve como uma pessoa no WhatsApp. Cada mensagem com 1 ou 2 frases curtas e no máximo UMA pergunta. Sem listas, sem tópicos, sem explicação longa, sem repetir o que o cliente já sabe. Para pedir os dados do contrato, pergunte de forma simples numa frase só (ex.: "Me fala o valor da parcela, quantas são no total e quantas você já pagou?"). Ao mostrar a simulação, só o essencial: parcela hoje → parcela revisada e quanto ele economiza, em até 3 linhas. Objetivo: descobrir rápido se dá revisional, mostrar o ganho e conseguir o aceite da proposta.' });
       const CAMPOS = Object.keys(DADOS_CONTRATO);
       const guardar = (a) => { s.contrato = { ...(s.contrato || {}), ...Object.fromEntries(CAMPOS.filter((x) => a[x] !== undefined && a[x] !== null && a[x] !== '').map((x) => [x, a[x]])) }; };
@@ -457,7 +471,11 @@ module.exports = function criar({ ctx, log, previous }) {
           if (fn === 'analisar_contrato' || fn === 'enviar_proposta') guardar(args);
           const minima = (fn === 'analisar_contrato' || fn === 'enviar_proposta') ? parcelaMinima(nicho, s.contrato?.tipo) : 0;
           if (fn === 'analisar_contrato' && args.contrato_ativo === true) s.contrato_ativo = true;
-          if ((fn === 'analisar_contrato' || fn === 'enviar_proposta') && !s.contrato_ativo && !s.doc_lido && !s.ultima_analise) {
+          if (nicho.sem_emprestimo && (fn === 'analisar_contrato' || fn === 'enviar_proposta' || fn === 'tem_financiamento') && (s.contrato?.tipo === 'emprestimo' || args.tipo === 'emprestimo')) {
+            // Click/Aprove: empréstimo não é atendido (só financiamento).
+            delete s.contrato_ativo;
+            r = { ok: false, erro: 'EMPRÉSTIMO não é atendido (só financiamento de imóvel, veículo ou máquinas). Não simule: numa mensagem curta e gentil, sem pergunta, diga que no momento o escritório trabalha só com revisão de financiamento e chame nao_qualificado com etiqueta nao_tem_revisional.' };
+          } else if ((fn === 'analisar_contrato' || fn === 'enviar_proposta') && !s.contrato_ativo && !s.doc_lido && !s.ultima_analise) {
             // Revisão é só para contrato que JÁ EXISTE: quem quer financiamento novo não é cliente.
             r = { ok: false, erro: 'Não simule: o cliente não deixou claro que JÁ TEM um financiamento/empréstimo ativo pagando parcelas. Se ele quer contratar um financiamento novo, comprar imóvel/carro, tem consórcio ou só está pesquisando crédito: explique com gentileza e bem claro que o escritório NÃO faz financiamento, só revisa contrato que a pessoa já tem e está pagando, e chame nao_qualificado (etiqueta nao_tem_revisional). Se não ficou claro, pergunte direto se ele já tem o financiamento e está pagando as parcelas.' };
           } else if ((fn === 'analisar_contrato' || fn === 'enviar_proposta') && s.contrato?.tipo === 'imovel' && Number(s.contrato?.atrasadas) > 0) {
