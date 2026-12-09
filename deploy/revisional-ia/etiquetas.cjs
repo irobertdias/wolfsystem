@@ -12,6 +12,7 @@ const ETQ = {
   parou: { nome: 'Cliente parou de responder', cor: '#EA580C', icone: '🟠', grupo: 'engaj' },
   // Qualificação do lead (só uma): confirmou que tem financiamento/empréstimo × não tem o que revisar.
   semi: { nome: 'Semi-Qualificado', cor: '#F9A8D4', icone: '🌸', grupo: 'qualif' },
+  qualif: { nome: 'Qualificado', cor: '#16A34A', icone: '⭐', grupo: 'qualif' },
   desq: { nome: 'DESQUALIFICADO', cor: '#E00000', icone: '⛔', grupo: 'qualif' },
 };
 const ETAPA_TICK = ['Proposta enviada', 'Viu a proposta', 'Proposta vencida', 'Proposta aceita', 'Contrato assinado', 'Proposta recusada'];

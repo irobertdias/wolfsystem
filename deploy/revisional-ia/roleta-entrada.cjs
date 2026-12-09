@@ -14,10 +14,11 @@ async function pular(db, ws, canalId) {
   const fluxoId = canal && (canal.fluxo_id || canal.fluxoId);
   if (canal && canal.modo === 'fluxo' && fluxoId) {
     const { data: f } = await db.from('fluxos').select('nos').eq('id', fluxoId).maybeSingle();
-    // Modo "só triagem" (so_triagem): no expediente o lead vai à roleta já na chegada (a Júlia só
-    // faz a pergunta); fora do expediente a Júlia atende sozinha e a roleta não sorteia.
+    // Revisional (inclusive Click/Aprove com o funil rápido): a roleta não sorteia na chegada.
+    // O lead vai ao vendedor quando a Júlia qualifica (funil) ou às 08h (roleta da manhã);
+    // desqualificado é encerrado sem passar por vendedor.
     const nicho = (f?.nos || []).find((n) => n.tipo === 'nicho_atendimento' && n.dados?.nicho === 'revisional');
-    resultado = nicho ? (nicho.dados?.so_triagem ? 'triagem' : true) : false;
+    resultado = !!nicho;
   }
   cache.set(k, { em: Date.now(), pular: resultado });
   return resultado === 'triagem' ? !expediente() : resultado;
