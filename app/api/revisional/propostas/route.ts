@@ -18,9 +18,11 @@ function veTodas(acesso: AcessoWolf) {
 export async function GET(request: NextRequest) {
   try {
     const acesso = await autenticarWorkspace(request, request.nextUrl.searchParams.get("workspace") || "");
-    await exigirRevisional(acesso);
     // ?so_config=1: só os modelos de documentos e honorários (contrato avulso na tela de Contratos).
-    if (request.nextUrl.searchParams.get("so_config") === "1") {
+    // Basta o módulo liberado: quem cria contrato pode não ter a permissão de abrir o Revisional.
+    const soConfig = request.nextUrl.searchParams.get("so_config") === "1";
+    await exigirRevisional(acesso, soConfig);
+    if (soConfig) {
       const [config, crm] = await Promise.all([lerConfig(acesso.workspaceId), lerConfigCrm(acesso.workspaceId)]);
       return NextResponse.json({
         success: true, config, crm,

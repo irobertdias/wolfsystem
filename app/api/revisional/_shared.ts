@@ -7,7 +7,7 @@ import { SUPER_ADMIN_EMAIL, exigirPermissao, supabaseServer, type AcessoWolf } f
  * usuário (revisional_acessar; dono/administrador sempre têm).
  * O workspace do próprio admin Wolf tem tudo liberado, como no useModulos.
  */
-export async function exigirRevisional(acesso: AcessoWolf) {
+export async function exigirRevisional(acesso: AcessoWolf, semPermissao = false) {
   if (!acesso.isSuperAdmin) {
     const { data: ws } = await supabaseServer
       .from("workspaces").select("owner_email").eq("username", acesso.workspaceId).maybeSingle();
@@ -21,7 +21,7 @@ export async function exigirRevisional(acesso: AcessoWolf) {
       }
     }
   }
-  exigirPermissao(acesso, "revisional_acessar");
+  if (!semPermissao) exigirPermissao(acesso, "revisional_acessar");
 }
 
 const ehGestor = (a: AcessoWolf) => a.isSuperAdmin || a.isDono || a.isAdministrador || a.perfil === "Administrador";

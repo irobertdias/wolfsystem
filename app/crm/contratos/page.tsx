@@ -320,13 +320,13 @@ export default function ContratosPage() {
       const r = await fetch(`/api/revisional/propostas?workspace=${encodeURIComponent(workspaceId)}&so_config=1`, {
         cache: "no-store", headers: { Authorization: `Bearer ${(await supabase.auth.getSession()).data.session?.access_token || ""}` },
       });
-      if (!r.ok) return; // workspace sem Revisional: fica só o texto livre
+      if (!r.ok) { if (r.status >= 500 || r.status === 401) modelosCarregados.current = false; return; } // sem Revisional: fica só o texto livre
       const d = await r.json();
       const lista = (d.crm?.modelos_contrato || []).length ? modelosDoWorkspace(d.crm) : [];
       if (!lista.length) return;
       setModelosEsc({ modelos: lista, crm: d.crm || {}, usuario: d.usuario?.nome || "" });
       setModeloAvulso({ idx: modeloSugerido(lista, "veiculo"), tipo: "veiculo" });
-    } catch { /* sem modelos */ }
+    } catch { modelosCarregados.current = false; }
   }
   function usarModeloAvulso() {
     if (!modelosEsc) return;
@@ -876,6 +876,39 @@ export default function ContratosPage() {
             <button className={formContrato.origem === "avulso" ? styles.sourceActive : ""} onClick={() => setFormContrato({ ...FORM_INICIAL, origem: "avulso", empresa_id: formContrato.empresa_id, representante_id: formContrato.representante_id, canal_id: formContrato.canal_id, otp_meio_representante: formContrato.otp_meio_representante, otp_meio_cliente: formContrato.otp_meio_cliente, participantes_adicionais: formContrato.participantes_adicionais })}>Contrato avulso</button>
           </div>
           {erro && <div className={styles.alert}><span>!</span>{erro}<button onClick={() => setErro("")}>×</button></div>}<div className={styles.formGrid}>
+            {!editando && modelosEsc && (
+              <section className={styles.full + " " + styles.participantsBox}>
+                <b>Documentos do escritório</b>
+                <p>Escolha a minuta (ou todos os documentos) e preencha os dados do cliente. O texto do contrato sai pronto.</p>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
+                  {TIPO_AVULSO.map(t => (
+                    <button key={t.v} type="button" onClick={() => setModeloAvulso(m => ({ tipo: t.v, idx: m.idx < modelosEsc.modelos.length ? modeloSugerido(modelosEsc.modelos, t.v) : m.idx }))}
+                      style={{ minHeight: 36, borderRadius: 10, padding: "6px 12px", fontSize: 13, fontWeight: 800, cursor: "pointer",
+                        border: modeloAvulso.tipo === t.v ? "2px solid var(--w-600)" : "1px solid #E6ECEA", background: modeloAvulso.tipo === t.v ? "var(--w-50)" : "#fff", color: modeloAvulso.tipo === t.v ? "var(--w-700)" : "#475569" }}>
+                      {t.rotulo}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {[...modelosEsc.modelos.map(m => ({ nome: m.nome, descricao: m.descricao, todos: false })), ...(modelosEsc.modelos.length > 2 ? [{ nome: "Enviar todos os documentos", descricao: "Todos num envio só, cada um numa página (notificação só a do tipo escolhido).", todos: true }] : [])].map((a, i) => {
+                    const sel = i === modeloAvulso.idx;
+                    return (
+                      <button key={i} type="button" onClick={() => setModeloAvulso(m => ({ ...m, idx: i }))}
+                        style={{ flex: a.todos ? "1 1 100%" : "1 1 200px", minHeight: 44, borderRadius: 12, cursor: "pointer", padding: "8px 14px", fontSize: 13.5, fontWeight: 800, textAlign: "left",
+                          border: sel ? "2px solid var(--w-600)" : a.todos ? "1.5px dashed var(--w-400, #34d399)" : "1px solid #E6ECEA", background: sel ? "var(--w-50)" : "#fff", color: sel ? "var(--w-700)" : "#475569" }}>
+                        {sel ? "● " : "○ "}{a.nome}
+                        {a.descricao && <span style={{ display: "block", marginTop: 3, fontSize: 12, fontWeight: 500, color: sel ? "var(--w-700)" : "#94a3b8", lineHeight: 1.35 }}>{a.descricao}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button type="button" className={styles.newButton} style={{ marginTop: 10 }} disabled={!formContrato.empresa_id} onClick={usarModeloAvulso}>
+                  Preencher os dados do documento →
+                </button>
+                {!formContrato.empresa_id && <small>Escolha a empresa responsável antes.</small>}
+              </section>
+            )}
+
             <label className={styles.full}>Empresa responsável pelo contrato
               <select value={formContrato.empresa_id} onChange={e => {
                 const empresa = empresas.find(item => item.id === e.target.value);
@@ -964,38 +997,6 @@ export default function ContratosPage() {
                     <OpcoesAssinaturaEditor titulo="Etapas deste participante" valor={participante.assinatura_opcoes} onChange={valor => atualizarParticipante(participante.id_local, { assinatura_opcoes: valor })}/>
                   </div>)}
             </section>
-            {!editando && modelosEsc && (
-              <section className={styles.full + " " + styles.participantsBox}>
-                <b>Documentos do escritório</b>
-                <p>Escolha a minuta (ou todos os documentos) e preencha os dados do cliente. O texto do contrato sai pronto.</p>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
-                  {TIPO_AVULSO.map(t => (
-                    <button key={t.v} type="button" onClick={() => setModeloAvulso(m => ({ tipo: t.v, idx: m.idx < modelosEsc.modelos.length ? modeloSugerido(modelosEsc.modelos, t.v) : m.idx }))}
-                      style={{ minHeight: 36, borderRadius: 10, padding: "6px 12px", fontSize: 13, fontWeight: 800, cursor: "pointer",
-                        border: modeloAvulso.tipo === t.v ? "2px solid var(--w-600)" : "1px solid #E6ECEA", background: modeloAvulso.tipo === t.v ? "var(--w-50)" : "#fff", color: modeloAvulso.tipo === t.v ? "var(--w-700)" : "#475569" }}>
-                      {t.rotulo}
-                    </button>
-                  ))}
-                </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  {[...modelosEsc.modelos.map(m => ({ nome: m.nome, descricao: m.descricao, todos: false })), ...(modelosEsc.modelos.length > 2 ? [{ nome: "Enviar todos os documentos", descricao: "Todos num envio só, cada um numa página (notificação só a do tipo escolhido).", todos: true }] : [])].map((a, i) => {
-                    const sel = i === modeloAvulso.idx;
-                    return (
-                      <button key={i} type="button" onClick={() => setModeloAvulso(m => ({ ...m, idx: i }))}
-                        style={{ flex: a.todos ? "1 1 100%" : "1 1 200px", minHeight: 44, borderRadius: 12, cursor: "pointer", padding: "8px 14px", fontSize: 13.5, fontWeight: 800, textAlign: "left",
-                          border: sel ? "2px solid var(--w-600)" : a.todos ? "1.5px dashed var(--w-400, #34d399)" : "1px solid #E6ECEA", background: sel ? "var(--w-50)" : "#fff", color: sel ? "var(--w-700)" : "#475569" }}>
-                        {sel ? "● " : "○ "}{a.nome}
-                        {a.descricao && <span style={{ display: "block", marginTop: 3, fontSize: 12, fontWeight: 500, color: sel ? "var(--w-700)" : "#94a3b8", lineHeight: 1.35 }}>{a.descricao}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-                <button type="button" className={styles.newButton} style={{ marginTop: 10 }} disabled={!formContrato.empresa_id} onClick={usarModeloAvulso}>
-                  Preencher os dados do documento →
-                </button>
-                {!formContrato.empresa_id && <small>Escolha a empresa responsável antes.</small>}
-              </section>
-            )}
             <label className={styles.full}>Título do contrato<input value={formContrato.titulo} onChange={e => setFormContrato({ ...formContrato, titulo: e.target.value })}/></label>
             <label className={styles.full}>Texto do contrato<textarea rows={10} disabled={!!formContrato.pdf_base64} value={formContrato.conteudo} onChange={e => setFormContrato({ ...formContrato, conteudo: e.target.value })} placeholder="Digite as cláusulas do contrato. O sistema gerará o PDF automaticamente."/></label>
             <label className={`${styles.full} ${styles.fileLabel}`}>Ou utilize um PDF pronto<input type="file" accept="application/pdf" onChange={e => carregarPdf(e.target.files?.[0])}/><span>{formContrato.pdf_nome || "Nenhum PDF selecionado"}</span>{formContrato.pdf_base64 && <button type="button" onClick={() => setFormContrato({ ...formContrato, pdf_base64: "", pdf_nome: "" })}>Remover PDF</button>}</label>
