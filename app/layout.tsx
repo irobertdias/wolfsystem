@@ -1,34 +1,38 @@
 import type { Metadata } from "next";
 import Script from "next/script";
-import { Geist, Geist_Mono, Plus_Jakarta_Sans, Playfair_Display } from "next/font/google";
+// Fontes guardadas no projeto (app/fonts, subconjunto latino, peso variável): o build não
+// depende mais do download do Google, que falhava na Vercel ("Can't resolve .../font/google/font").
+import localFont from "next/font/local";
 import "./globals.css";
 import { SoftphoneProvider } from "./hooks/useSoftphone";
 import { SoftphoneVisivel } from "./components/SoftphoneVisivel";
 import PopupCobranca from "./components/PopupCobranca";
 import AcessoTeste from "./components/AcessoTeste";
 
-const geistSans = Geist({
+const geistSans = localFont({
+  src: "./fonts/geist.woff2",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  weight: "100 900",
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: "./fonts/geist-mono.woff2",
   variable: "--font-geist-mono",
-  subsets: ["latin"],
+  weight: "100 900",
 });
 
 // Fonte do tema A2 (sistema e site).
-const jakarta = Plus_Jakarta_Sans({
+const jakarta = localFont({
+  src: "./fonts/plus-jakarta-sans.woff2",
   variable: "--font-wolf",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
+  weight: "200 800",
 });
 
 // Títulos do nicho Roupas (moda).
-const playfair = Playfair_Display({
+const playfair = localFont({
+  src: "./fonts/playfair-display.woff2",
   variable: "--font-moda",
-  subsets: ["latin"],
-  weight: ["600", "700"],
+  weight: "400 900",
   display: "swap",
 });
 
