@@ -103,6 +103,46 @@ async function entregarDeManha(ctx) {
   }
 }
 
+// ── 08h: roleta com TODOS os leads sem vendedor (BOT/Aguardando) dos canais da triagem ──
+// Uma vez por dia, no 1º tick do expediente. Lead de antes das 08h de hoje: trava a IA (fica
+// com o humano). Lead de hoje no expediente: só ganha o vendedor (a triagem segue e a Júlia
+// para quando o vendedor escrever). Marca do dia em arquivo para não repetir após reload.
+const MARCA_ROLETA = '/root/wolf-whatsapp/_revisional_roleta_manha.json';
+const hojeBR = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+let ultimaVarredura = 0;
+async function roletaDaManha(ctx) {
+  if (Date.now() - ultimaVarredura < 60000) return; ultimaVarredura = Date.now();
+  if (!hor().expediente() || typeof ctx.distribuirViaRoleta !== 'function') return;
+  const dia = hojeBR();
+  let marca = {}; try { marca = JSON.parse(fs.readFileSync(MARCA_ROLETA, 'utf8')) || {}; } catch {}
+  const db = ctx.supabase;
+  const { canais, fluxos } = await carregarTriagem(db);
+  const pendentes = canais.filter((c) => marca[c.ws] !== dia);
+  if (!pendentes.length) return;
+  for (const c of pendentes) marca[c.ws] = dia;   // marca do dia por empresa
+  fs.writeFileSync(MARCA_ROLETA, JSON.stringify(marca));
+  const inicioHoje = new Date(`${dia}T08:00:00-03:00`).getTime();
+  for (const c of pendentes) {
+    const { data: ats } = await db.from('atendimentos').select('id,numero,atendente,fila,created_at,bloqueado_fluxo')
+      .eq('workspace_id', c.ws).eq('canal_id', c.id).in('status', ['pendente', 'aberto', 'em_atendimento']).limit(2000);
+    const semVendedor = (ats || []).filter((a) => !(a.atendente && String(a.atendente).includes('@')));
+    const fila = fluxos.find((f) => f.ws === c.ws)?.fila || '';
+    const conta = {};
+    for (const a of semVendedor) {
+      try {
+        const vendedor = await vendedorDaRoleta(ctx, c.ws, fila || a.fila || '');
+        if (!vendedor) { console.log(`[RevisionalIA 08h] ${c.ws}: roleta não devolveu vendedor — parando`); break; }
+        const travar = new Date(a.created_at).getTime() < inicioHoje;
+        const upd = { atendente: vendedor, status: 'pendente', ...(travar ? { bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true } : {}) };
+        const { error } = await db.from('atendimentos').update(upd).eq('id', a.id);
+        if (error) console.error(`[RevisionalIA 08h] ${a.numero}:`, error.message);
+        else conta[vendedor] = (conta[vendedor] || 0) + 1;
+      } catch (e) { console.error('[RevisionalIA 08h]', a.numero, e.message); }
+    }
+    console.log(`[RevisionalIA 08h] ${c.ws} canal ${c.id}: ${semVendedor.length} sem vendedor → roleta ${JSON.stringify(conta)}`);
+  }
+}
+
 async function pausarSeVendedorRespondeu(ctx) {
   if (Date.now() - ultimaPausa < 5000) return; ultimaPausa = Date.now();
   const db = ctx.supabase;
@@ -123,6 +163,7 @@ async function pausarSeVendedorRespondeu(ctx) {
 module.exports = async function eventosRevisionalIA(ctx) {
   try { if (ctx.supabase) await pausarSeVendedorRespondeu(ctx); } catch (e) { console.error('[RevisionalIA triagem] pausa:', e.message); }
   try { if (ctx.supabase) await entregarDeManha(ctx); } catch (e) { console.error('[RevisionalIA expediente]', e.message); }
+  try { if (ctx.supabase) await roletaDaManha(ctx); } catch (e) { console.error('[RevisionalIA 08h]', e.message); }
   if (Date.now() - ultimo < 20000) return; ultimo = Date.now();
   const db = ctx.supabase; if (!db || typeof ctx.executarFluxo !== 'function') return;
 
