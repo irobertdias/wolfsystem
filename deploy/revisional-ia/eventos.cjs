@@ -103,6 +103,34 @@ async function entregarDeManha(ctx) {
   }
 }
 
+// ── DESQUALIFICADO = encerrado, sempre ──
+// Qualquer conversa aberta com a etiqueta DESQUALIFICADO (posta pela IA ou pelo vendedor) é
+// finalizada e o contato fica bloqueado 7 dias. Roda a cada minuto e antes da roleta das 08h.
+let ultimaDesq = 0;
+async function encerrarDesqualificados(ctx) {
+  if (Date.now() - ultimaDesq < 60000) return; ultimaDesq = Date.now();
+  const db = ctx.supabase;
+  const { canais } = await carregarTriagem(db);
+  const wss = [...new Set(canais.map((c) => c.ws))];
+  if (!wss.length) return;
+  const { data: etqs } = await db.from('etiquetas').select('id').in('workspace_id', wss).ilike('nome', 'desqualificado');
+  if (!etqs?.length) return;
+  const { data: rel } = await db.from('atendimento_etiquetas').select('atendimento_id').in('etiqueta_id', etqs.map((e) => e.id)).limit(5000);
+  const ids = [...new Set((rel || []).map((r) => r.atendimento_id))];
+  const bloqueio = () => new Date(Date.now() + 7 * 86400000).toISOString();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data: abertos } = await db.from('atendimentos').select('id,workspace_id,canal_id,numero,nome,atendente')
+      .in('id', ids.slice(i, i + 200)).in('workspace_id', wss).in('status', ['pendente', 'aberto', 'em_atendimento']);
+    for (const a of abertos || []) {
+      try {
+        try { await require('../universal-v1/finalizar-conversa.cjs').finalizarConversa(db, a.workspace_id, a.canal_id, a.numero); } catch (e) { console.error('[RevisionalIA desq] finalizar', a.numero, e.message); }
+        const { error } = await db.from('atendimentos').update({ status: 'resolvido', bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, bloqueado_contato: true, bloqueado_ate: bloqueio(), atendente_finalizou: a.atendente && String(a.atendente).includes('@') ? a.atendente : 'BOT' }).eq('id', a.id);
+        console.log(`[RevisionalIA desq] ${a.workspace_id} ${a.numero} (${a.nome || ''}): etiqueta DESQUALIFICADO → encerrado e bloqueado 7 dias${error ? ' erro: ' + error.message : ''}`);
+      } catch (e) { console.error('[RevisionalIA desq]', a.numero, e.message); }
+    }
+  }
+}
+
 // ── 08h: roleta com TODOS os leads sem vendedor (BOT/Aguardando) dos canais da triagem ──
 // Uma vez por dia, no 1º tick do expediente. Lead de antes das 08h de hoje: trava a IA (fica
 // com o humano). Lead de hoje no expediente: só ganha o vendedor (a triagem segue e a Júlia
@@ -163,6 +191,7 @@ async function pausarSeVendedorRespondeu(ctx) {
 module.exports = async function eventosRevisionalIA(ctx) {
   try { if (ctx.supabase) await pausarSeVendedorRespondeu(ctx); } catch (e) { console.error('[RevisionalIA triagem] pausa:', e.message); }
   try { if (ctx.supabase) await entregarDeManha(ctx); } catch (e) { console.error('[RevisionalIA expediente]', e.message); }
+  try { if (ctx.supabase) await encerrarDesqualificados(ctx); } catch (e) { console.error('[RevisionalIA desq]', e.message); }
   try { if (ctx.supabase) await roletaDaManha(ctx); } catch (e) { console.error('[RevisionalIA 08h]', e.message); }
   if (Date.now() - ultimo < 20000) return; ultimo = Date.now();
   const db = ctx.supabase; if (!db || typeof ctx.executarFluxo !== 'function') return;
