@@ -88,6 +88,8 @@ export type ConfigSolar = {
   deslocamento_valor_km?: number;
   deslocamento_cidades?: string[];   // cidades sem custo (ex.: Goiânia, Aparecida de Goiânia…)
   deslocamento_origem?: string;      // ponto de partida para medir a distância (ex.: "Goiânia, GO")
+  /** Raio sem custo (km a partir da origem): obra até essa distância não paga deslocamento. 0 = sem raio. */
+  deslocamento_raio_km?: number;
   entrada_pct: number;           // % de entrada sugerida (0 = sem entrada)
   parcelas_cartao: number;       // até N vezes no cartão
   prazo_instalacao: string;      // texto
@@ -350,7 +352,8 @@ export function calcularSolar(e: EntradaSolar, cfgBase: ConfigSolar): ResultadoS
   const desconto = Math.max(0, n(e.desconto));
   // Deslocamento: fora das cidades atendidas sem custo, R$/km rodado (só a ida).
   const valorKm = n(cfg.deslocamento_valor_km), km = Math.round(n(e.distancia_km));
-  const deslocamento = valorKm > 0 && km > 0 && !cidadeSemDeslocamento(cfg, e.cidade) ? { km, valor_km: valorKm, valor: r2(km * valorKm), cidade: String(e.cidade || "") } : null;
+  const raio = n(cfg.deslocamento_raio_km);
+  const deslocamento = valorKm > 0 && km > 0 && km > raio && !cidadeSemDeslocamento(cfg, e.cidade) ? { km, valor_km: valorKm, valor: r2(km * valorKm), cidade: String(e.cidade || "") } : null;
   const preco = n(e.preco_manual) > 0 ? r2(n(e.preco_manual)) : Math.max(0, r2(precoTabela + adicional - desconto + (deslocamento?.valor || 0)));
   if (precoDe && precoDe <= preco) precoDe = 0;
   const campanhaAtiva = !!cfg.campanha?.nome && (!cfg.campanha.ate || new Date(`${cfg.campanha.ate}T23:59:59-03:00`).getTime() >= Date.now());
