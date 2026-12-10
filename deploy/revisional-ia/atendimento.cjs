@@ -425,11 +425,14 @@ module.exports = function criar({ ctx, log, previous }) {
       if (decisao === 'qualificar' && r.acao !== 'qualificar') msg = noite
         ? `Obrigada pelas informações${s.funil.nome ? ', ' + s.funil.nome : ''}! 😊 Agora estamos fora do horário comercial, mas fica tranquilo: ${proximoDiaUtil()}, no primeiro horário, um especialista vai entrar em contato pra dar sequência e tirar todas as suas dúvidas.`
         : `Perfeito${s.funil.nome ? ', ' + s.funil.nome : ''}! Obrigada pelas informações. Um especialista vai continuar com você aqui mesmo, em instantes. 😊`;
-      if (decisao === 'desqualificar' && !msg) msg = 'Poxa, no momento o escritório trabalha só com revisão de financiamento de veículo, imóvel, máquinas e capital de giro. Obrigada pelo contato, viu? 💛';
+      if (decisao === 'desqualificar' && !msg) msg = `Entendi${s.funil.nome ? ', ' + s.funil.nome : ''}! Aqui a gente trabalha só com revisão de financiamento, empréstimo não entra. Obrigada pelo contato! 😊`;
       if (!msg) msg = 'Me conta mais um pouquinho pra eu te ajudar? 😊';
+      // Tipo de financiamento confirmado: explica a revisional uma vez, antes da 1ª pergunta dos dados.
+      const explicar = decisao !== 'desqualificar' && fu.prontoParaExplicar(s.funil) && !s.funil.explicou;
+      if (explicar) { for (const b of fu.EXPLICACAO) await enviar(b); s.funil.explicou = true; }
       await enviar(msg);
       s.apresentou = true;
-      s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }, { role: 'assistant', content: msg }].slice(-40);
+      s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }, ...(explicar ? [{ role: 'assistant', content: fu.EXPLICACAO.join('\n\n') }] : []), { role: 'assistant', content: msg }].slice(-40);
       s.pendentes = [];
       // Semi-Qualificado assim que disse que tem.
       if (s.funil.tem === 'sim' && !s.etq_qualif && decisao !== 'desqualificar') {

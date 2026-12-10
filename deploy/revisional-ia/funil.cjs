@@ -2,7 +2,8 @@
 // ═══════════════════════════════════════════════════════════════════════
 // Funil rápido da Júlia (Click/Aprove, nicho.so_triagem) — recarregado a quente.
 //   1. se apresenta e pergunta o nome
-//   2. pergunta se tem financiamento (veículo, imóvel, máquinas) ou capital de giro
+//   2. pergunta se tem financiamento (imóvel, carro, moto, caminhão, máquinas). Empréstimo de qualquer tipo
+//      (inclusive capital de giro) → DESQUALIFICADO e encerra. Com o tipo certo, o código explica a revisional.
 //      → disse que tem: Semi-Qualificado
 //   3. qual é (imóvel: avisa que não faz Minha Casa Minha Vida nem empréstimo consignado/CLT)
 //   4. colhe banco, parcela e quantas pagou → Qualificado (segue para o vendedor)
@@ -17,14 +18,14 @@ function regras({ nomeIA, empresa, saudacao, f, noite, proximo }) {
     '',
     'FUNIL (siga a ordem, sem pular e sem voltar ao que já sabe):',
     '1. NOME: se ainda não sabe, cumprimente com a saudação do horário, diga seu nome e pergunte como pode chamar a pessoa.',
-    '2. TEM FINANCIAMENTO? Chame pelo nome e pergunte, curto, se tem algum financiamento hoje (carro, moto, caminhão, imóvel, máquinas ou capital de giro).',
+    '2. TEM FINANCIAMENTO? Chame pelo nome e pergunte, curto, se tem algum financiamento hoje (imóvel, carro, moto, caminhão ou máquinas). Nunca cite empréstimo nem capital de giro.',
     '3. QUAL? Se disse que tem mas não disse qual, pergunte qual.',
     '   • IMÓVEL: numa mensagem curta, avise que aqui não trabalham com Minha Casa Minha Vida nem empréstimo consignado/CLT, e pergunte se o dele é Minha Casa Minha Vida.',
-    '   • CAPITAL DE GIRO da empresa: atendemos, segue normal.',
+    '   • Assim que souber o tipo (e, no imóvel, que não é Minha Casa Minha Vida), o sistema manda sozinho a explicação do que é a revisional: NÃO explique você. Sua mensagem nesse momento começa com \"Pra gente analisar o seu, \" e já faz a 1ª pergunta dos dados.',
     ...(noite ? [
       '4. DADOS, UM POR MENSAGEM (pergunte só o que ainda não sabe; se ele já respondeu vários de uma vez, ótimo):',
       '   • IMÓVEL: primeiro peça o demonstrativo de evolução do financiamento (foto ou PDF, o banco fornece no app). Se ele não tiver agora: diga numa frase curta que é importante para seguir e que pode mandar depois; então pergunte, um por vez, valor financiado, valor da parcela, prazo em meses e se tem parcela atrasada.',
-      '   • VEÍCULO, MÁQUINAS ou CAPITAL DE GIRO, um por vez: valor da parcela, em quantas vezes é o financiamento, quantas já pagou, se está em dia.',
+      '   • VEÍCULO ou MÁQUINAS, um por vez: valor da parcela, em quantas vezes é o financiamento, quantas já pagou, se está em dia.',
       `5. FECHAMENTO: com esses dados (ou se ele não souber algum), acao "qualificar". Mensagem curta: agradece pelo nome, diz que agora estamos fora do horário comercial e que ${proximo}, no primeiro horário, um especialista chama para seguir e tirar as dúvidas. Sem pergunta.`,
     ] : [
       '4. DADOS, UM POR MENSAGEM: qual o banco e o valor da parcela. Foto ou PDF do contrato/boleto vale como dados.',
@@ -32,8 +33,8 @@ function regras({ nomeIA, empresa, saudacao, f, noite, proximo }) {
     ]),
     'NUNCA faça simulação, cálculo, estimativa de economia ou proposta, nem prometa valores: isso é com o especialista. Se perguntarem, diga numa frase que o especialista explica tudo.',
     '',
-    'DESQUALIFICAR (acao "desqualificar", sem pergunta, 1 ou 2 frases curtas e gentis: aqui é só revisão de financiamento e capital de giro, agradece):',
-    '- só tem EMPRÉSTIMO de pessoa física: pessoal, consignado, INSS, CLT, servidor, crédito pessoal, empréstimo "normal" no banco;',
+    'DESQUALIFICAR (acao "desqualificar", sem pergunta, 1 ou 2 frases curtas e gentis: aqui a gente trabalha só com revisão de financiamento, empréstimo não entra; agradece pelo nome):',
+    '- EMPRÉSTIMO DE QUALQUER TIPO: pessoal, consignado, INSS, CLT, servidor, crédito pessoal, empréstimo "normal" no banco, CAPITAL DE GIRO, empréstimo da empresa, crédito empresarial (use tipo emprestimo);',
     '- imóvel pelo Minha Casa Minha Vida / Casa Verde e Amarela;',
     '- não tem nada, quer fazer financiamento ou empréstimo NOVO, quer comprar, consórcio, cartão de crédito, cheque especial, crediário;',
     '- disse claramente que não quer.',
@@ -44,8 +45,8 @@ function regras({ nomeIA, empresa, saudacao, f, noite, proximo }) {
     `O QUE JÁ SEI: ${JSON.stringify(f)}`,
     '',
     'Responda SÓ com JSON:',
-    '{"mensagem": "texto para o cliente", "nome": "primeiro nome se souber", "tem": "sim|nao|indefinido", "tipo": "veiculo|imovel|maquinas|capital_giro|emprestimo_pf|outro|", "mcmv": "sim|nao|", "banco": "", "parcela": "", "pagas": "ex.: 12 de 48", "valor_financiado": "", "prazo": "meses ou nº de parcelas", "atraso": "em dia | quantas atrasadas", "acao": "continuar|qualificar|desqualificar", "motivo": "por que desqualificou, curto"}',
-    '"tem": "sim" quando a pessoa confirmou que tem financiamento ativo ou capital de giro (mesmo que ainda não disse qual).',
+    '{"mensagem": "texto para o cliente", "nome": "primeiro nome se souber", "tem": "sim|nao|indefinido", "tipo": "veiculo|imovel|maquinas|emprestimo|outro|", "mcmv": "sim|nao|", "banco": "", "parcela": "", "pagas": "ex.: 12 de 48", "valor_financiado": "", "prazo": "meses ou nº de parcelas", "atraso": "em dia | quantas atrasadas", "acao": "continuar|qualificar|desqualificar", "motivo": "por que desqualificou, curto"}',
+    '"tem": "sim" quando a pessoa confirmou que tem FINANCIAMENTO ativo (mesmo que ainda não disse qual).',
   ].join('\n');
 }
 
@@ -88,8 +89,8 @@ function juntar(funil, r) {
 /** Trava: só qualifica com tipo atendido + banco + parcela; empréstimo PF/MCMV nunca qualifica. */
 function decidir(f, r, noite = false) {
   if (r.acao === 'desqualificar') return 'desqualificar';
-  if (f.tipo === 'emprestimo_pf' || f.mcmv === 'sim') return 'desqualificar';
-  const tipoOk = ['veiculo', 'imovel', 'maquinas', 'capital_giro'].includes(f.tipo);
+  if (/emprestimo|capital/.test(String(f.tipo)) || f.mcmv === 'sim') return 'desqualificar';
+  const tipoOk = ['veiculo', 'imovel', 'maquinas'].includes(f.tipo);
   const mcmvOk = !(f.tipo === 'imovel' && f.mcmv !== 'nao');
   if (noite) {
     // Fora do horário: colhe os dados do tipo e fecha avisando que o especialista chama no 1º horário.
@@ -105,10 +106,19 @@ function decidir(f, r, noite = false) {
 
 /** A IA quis qualificar mas falta algo: a pergunta do que falta. */
 function falta(f) {
-  if (!['veiculo', 'imovel', 'maquinas', 'capital_giro'].includes(f.tipo)) return 'Me conta só uma coisinha: o seu financiamento é de carro, moto, caminhão, imóvel, máquinas ou capital de giro?';
+  if (!['veiculo', 'imovel', 'maquinas'].includes(f.tipo)) return 'Me conta só uma coisinha: o seu financiamento é de imóvel, carro, moto, caminhão ou máquinas?';
   if (f.tipo === 'imovel' && !f.mcmv) return 'E o financiamento do seu imóvel é pelo Minha Casa Minha Vida?';
   const q = [!f.banco && 'qual o banco', !f.parcela && 'o valor da parcela'].filter(Boolean);
   return `Pra eu fechar aqui: ${q.join(' e ')}?`;
 }
 
-module.exports = { passo, juntar, decidir, falta };
+/** Tipo atendido já conhecido (no imóvel, confirmado que não é MCMV): hora de explicar a revisional. */
+function prontoParaExplicar(f) { return ['veiculo', 'imovel', 'maquinas'].includes(f.tipo) && !(f.tipo === 'imovel' && f.mcmv !== 'nao'); }
+
+/** Explicação da revisional (aprovada pelo usuário em 09/12): vai uma vez, logo antes da 1ª pergunta dos dados. */
+const EXPLICACAO = [
+  'Que bom! Deixa eu te explicar rapidinho o que a gente faz 😊',
+  'A revisional é uma análise do seu contrato. Muitos bancos cobram juros acima do permitido, e quando isso acontece dá pra baixar o valor da parcela e até recuperar o que foi pago a mais.',
+];
+
+module.exports = { passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO };
