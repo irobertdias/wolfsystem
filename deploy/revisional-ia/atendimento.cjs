@@ -273,6 +273,14 @@ async function classificarTriagem({ apiKey, modelo, pergunta, resposta, soFinanc
   } finally { clearTimeout(t); }
 }
 
+/** Quando o especialista chama: "hoje" (madrugada de dia útil), "amanhã" ou "na segunda-feira". */
+function proximoDiaUtil() {
+  const { dia, min } = hor().partesBR();
+  if (dia >= 1 && dia <= 6 && min < 8 * 60) return 'hoje';
+  if (dia === 5 || dia === 6 || dia === 0) return dia === 6 && min < 8 * 60 ? 'hoje' : (dia === 5 ? 'amanhã (sábado)' : 'na segunda-feira');
+  return 'amanhã';
+}
+
 async function paraAguardando(ctx, meta, fila, semRoleta = false) {
   try {
     const { data: at } = await ctx.supabase.from('atendimentos').select('id,atendente').eq('workspace_id', meta.workspaceId).eq('numero', meta.numero).eq('canal_id', meta.canalId)
@@ -365,29 +373,32 @@ module.exports = function criar({ ctx, log, previous }) {
     // ── Funil rápido (Click/Aprove): nome → tem financiamento (Semi) → qual → dados (Qualificado).
     //    Desqualificado: etiqueta e encerra. Qualificado: de dia vai para a roleta; de noite a Júlia
     //    segue sozinha (análise e proposta) com o que o funil colheu.
-    if (nicho.so_triagem && !s.funil_ok && !s.contrato_ativo && !s.ultima_analise && !s.proposta) {
+    // Click/Aprove: a Júlia não simula nem manda proposta. Depois do funil, quem segue é o especialista.
+    if (nicho.so_triagem && s.funil_ok) { s.pendentes = []; await salvar(); return { parar: true }; }
+    if (nicho.so_triagem) {
       const fu = (() => { const p = require.resolve('./funil.cjs'); delete require.cache[p]; return require(p); })();
       const anexo = /\[(?:img|file):/i.test(bruto);
       const textoFunil = bruto.replace(/\[(?:img|file):[^\]\r\n]+\]/gi, '(mandou uma foto/arquivo do contrato ou boleto)').slice(0, 1500);
       let r;
       try {
         r = await fu.passo({ apiKey, modelo: assistente.modelo || 'gpt-4.1', nomeIA: assistente.nome || 'Júlia', empresa: assistente.empresa || '', saudacao: saudacao(),
-          funil: { ...(s.funil || {}), ...(nomeContato && !s.funil?.nome ? { nome_no_whatsapp: nomeContato } : {}) }, historico: s.historico, texto: textoFunil });
+          funil: { ...(s.funil || {}), ...(nomeContato && !s.funil?.nome ? { nome_no_whatsapp: nomeContato } : {}) }, historico: s.historico, texto: textoFunil,
+          noite, proximo: proximoDiaUtil() });
       } catch (e) { log(meta.numero, 'funil: ' + e.message); return { aguardarInput: true }; }
       s.funil = fu.juntar(s.funil, r);
       if (anexo) s.funil.doc = true;
-      let decisao = fu.decidir(s.funil, r);
+      let decisao = fu.decidir(s.funil, r, noite);
       let msg = r.mensagem;
       if (r.acao === 'qualificar' && decisao === 'continuar') msg = fu.falta(s.funil);
-      if (decisao === 'qualificar' && r.acao !== 'qualificar') msg = `Perfeito${s.funil.nome ? ', ' + s.funil.nome : ''}! Obrigada pelas informações. Um especialista vai continuar com você aqui mesmo, em instantes. 😊`;
+      if (decisao === 'qualificar' && r.acao !== 'qualificar') msg = noite
+        ? `Obrigada pelas informações${s.funil.nome ? ', ' + s.funil.nome : ''}! 😊 Agora estamos fora do horário comercial, mas fica tranquilo: ${proximoDiaUtil()}, no primeiro horário, um especialista vai entrar em contato pra dar sequência e tirar todas as suas dúvidas.`
+        : `Perfeito${s.funil.nome ? ', ' + s.funil.nome : ''}! Obrigada pelas informações. Um especialista vai continuar com você aqui mesmo, em instantes. 😊`;
       if (decisao === 'desqualificar' && !msg) msg = 'Poxa, no momento o escritório trabalha só com revisão de financiamento de veículo, imóvel, máquinas e capital de giro. Obrigada pelo contato, viu? 💛';
       if (!msg) msg = 'Me conta mais um pouquinho pra eu te ajudar? 😊';
-      // De noite, qualificado: a Júlia completa segue a conversa com esta mesma mensagem (não manda a do funil).
-      const seguirNoite = decisao === 'qualificar' && noite;
-      if (!seguirNoite) await enviar(msg);
+      await enviar(msg);
       s.apresentou = true;
-      s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }, ...(seguirNoite ? [] : [{ role: 'assistant', content: msg }])].slice(-40);
-      if (!seguirNoite) s.pendentes = [];
+      s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }, { role: 'assistant', content: msg }].slice(-40);
+      s.pendentes = [];
       // Semi-Qualificado assim que disse que tem.
       if (s.funil.tem === 'sim' && !s.etq_qualif && decisao !== 'desqualificar') {
         s.etq_qualif = 'semi'; etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'semi', log); log(meta.numero, 'funil: etiqueta Semi-Qualificado');
@@ -408,16 +419,15 @@ module.exports = function criar({ ctx, log, previous }) {
       if (s.funil.tipo === 'capital_giro') s.capital_giro = true;
       etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'qualif', log);
       const f0 = s.funil;
-      const resumo = `${f0.nome || ''} · ${f0.tipo}${f0.tipo === 'imovel' && f0.mcmv === 'nao' ? ' (não é MCMV)' : ''} · banco ${f0.banco || '?'} · parcela ${f0.parcela || '?'}${f0.pagas ? ' · pagas ' + f0.pagas : ''}${f0.doc ? ' · mandou documento' : ''}`;
-      await salvar();
-      if (!noite) {
-        const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
-        s.qualificado = { motivo: 'funil: qualificado', resumo, em: new Date().toISOString() }; await salvar();
-        const vendedor = await paraAguardando(ctx, meta, fila);
-        log(meta.numero, `funil: QUALIFICADO → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'} (${fila || 'sem fila'}): ${resumo}`);
-        return { parar: true };
-      }
-      log(meta.numero, 'funil: QUALIFICADO de noite → Júlia segue com a análise: ' + resumo);
+      const resumo = [f0.nome, f0.tipo + (f0.tipo === 'imovel' && f0.mcmv === 'nao' ? ' (não é MCMV)' : ''), f0.banco && 'banco ' + f0.banco,
+        f0.valor_financiado && 'financiado ' + f0.valor_financiado, f0.parcela && 'parcela ' + f0.parcela, f0.prazo && 'prazo ' + f0.prazo,
+        f0.pagas && 'pagas ' + f0.pagas, f0.atraso && 'atraso: ' + f0.atraso, f0.doc && 'mandou documento'].filter(Boolean).join(' · ');
+      const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
+      s.qualificado = { motivo: noite ? 'funil: qualificado fora do horário' : 'funil: qualificado', resumo, em: new Date().toISOString() }; await salvar();
+      // De dia vai para a roleta; fora do horário fica em Aguardando (a roleta das 08h distribui).
+      const vendedor = await paraAguardando(ctx, meta, fila, noite);
+      log(meta.numero, `funil: QUALIFICADO${noite ? ' (fora do horário)' : ''} → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'} (${fila || 'sem fila'}): ${resumo}`);
+      return { parar: true };
     }
     if (nicho.so_triagem && !noite && !s.funil_ok) {
       let tem = 'indefinido';

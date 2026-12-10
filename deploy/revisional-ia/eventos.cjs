@@ -278,7 +278,7 @@ async function lembretes(ctx) {
       fs.writeFileSync(EST_LEMB, JSON.stringify(est)); // grava antes de mandar: nunca repete
       const aviso = `[sistema] LEMBRETE ${n} de ${PASSOS.length}: o cliente não responde há ${desde < 90 ? Math.round(desde) + ' minutos' : Math.round(desde / 60) + ' horas'}. ` +
         'Mande UMA mensagem curta e natural retomando de onde vocês pararam (não repita a sua última mensagem, não use frase pronta de robô). ' +
-        (s.proposta ? `Ele já recebeu a proposta nº ${s.proposta.numero}: lembre quanto ele economiza e chame para abrir o link e aceitar. ` : 'Puxe a conversa para a simulação com o que ele já contou. ') +
+        (ehTriagem ? 'Retome a pergunta que ficou pendente no funil (sem simulação nem proposta). ' : s.proposta ? `Ele já recebeu a proposta nº ${s.proposta.numero}: lembre quanto ele economiza e chame para abrir o link e aceitar. ` : 'Puxe a conversa para a simulação com o que ele já contou. ') +
         (n === PASSOS.length ? 'É o último lembrete: deixe a porta aberta para ele chamar quando quiser. ' : '') +
         'Não encerre o atendimento e não passe para vendedor por causa do silêncio.';
       console.log(`[RevisionalIA lembretes] ${row.workspace_id} ${row.numero} lembrete ${n}/${PASSOS.length}`);
