@@ -273,6 +273,20 @@ async function classificarTriagem({ apiKey, modelo, pergunta, resposta, soFinanc
   } finally { clearTimeout(t); }
 }
 
+/**
+ * Desqualificado: encerra a conversa e bloqueia o contato por 7 dias, mesmo com o bloqueio do
+ * workspace em 0 h — senão um "ok"/"obrigado" do cliente reabre o atendimento na fila.
+ */
+async function encerrarDesqualificado(ctx, meta, log) {
+  try { await require(path.join(__dirname, '../universal-v1/finalizar-conversa.cjs')).finalizarConversa(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero); }
+  catch (e) { log(meta.numero, 'finalizar: ' + e.message); }
+  const { error } = await ctx.supabase.from('atendimentos').update({ status: 'resolvido', bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, bloqueado_contato: true, bloqueado_ate: new Date(Date.now() + 7 * 86400000).toISOString(), atendente_finalizou: 'BOT' })
+    .eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).neq('status', 'resolvido');
+  const { error: e2 } = await ctx.supabase.from('atendimentos').update({ bloqueado_contato: true, bloqueado_ate: new Date(Date.now() + 7 * 86400000).toISOString() })
+    .eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).eq('status', 'resolvido').is('bloqueado_ate', null);
+  if (error || e2) log(meta.numero, 'bloqueio do desqualificado: ' + (error || e2).message);
+}
+
 /** Quando o especialista chama: "hoje" (madrugada de dia útil), "amanhã" ou "na segunda-feira". */
 function proximoDiaUtil() {
   const { dia, min } = hor().partesBR();
@@ -428,7 +442,7 @@ module.exports = function criar({ ctx, log, previous }) {
         etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'desq', log);
         const perfil = s.funil.mcmv === 'sim' ? 'mcmv' : etq().perfilDoMotivo(r.motivo);
         etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, perfil, log);
-        try { await require(path.join(__dirname, '../universal-v1/finalizar-conversa.cjs')).finalizarConversa(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero); } catch (e) { log(meta.numero, 'finalizar: ' + e.message); }
+        await encerrarDesqualificado(ctx, meta, log);
         log(meta.numero, 'funil: DESQUALIFICADO e encerrado: ' + s.desqualificado);
         return { parar: true };
       }
@@ -687,7 +701,7 @@ module.exports = function criar({ ctx, log, previous }) {
       if (saida.desqualificado) {
         s.encerrado = true; s.desqualificado = String(saida.desqualificado).slice(0, 200); await salvar();
         log(meta.numero, 'não qualificado: ' + s.desqualificado);
-        try { await require(path.join(__dirname, '../universal-v1/finalizar-conversa.cjs')).finalizarConversa(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero); } catch (e) { log(meta.numero, 'finalizar: ' + e.message); }
+        await encerrarDesqualificado(ctx, meta, log);
         return { parar: true };
       }
       if (saida.encerrar) {
