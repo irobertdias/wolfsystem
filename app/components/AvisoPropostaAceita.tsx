@@ -10,6 +10,10 @@ import Icone from "./a2/Icone";
 // Confere a cada minuto; o cartão abre a tela de Contratos já preenchida.
 type Aceita = { id: string; cliente_nome: string; numero: string; respondida_em: string; total: number };
 const CHAVE = "wolf_aceitas_vistas";
+// Aparece no máximo uma vez por dia (pedido do usuário: não ficar abrindo toda hora).
+const CHAVE_DIA = "wolf_aceitas_dia";
+const hoje = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+function jaMostrouHoje(ws: string) { try { return localStorage.getItem(CHAVE_DIA + ":" + ws) === hoje(); } catch { return false; } }
 
 function vistas(): string[] {
   try { return JSON.parse(localStorage.getItem(CHAVE) || "[]"); } catch { return []; }
@@ -23,7 +27,7 @@ export default function AvisoPropostaAceita() {
   const [pendentes, setPendentes] = useState<Aceita[]>([]);
 
   useEffect(() => {
-    if (!wsId || !carregado || !modulos.revisional) return;
+    if (!wsId || !carregado || !modulos.revisional || jaMostrouHoje(wsId)) return;
     let parar = false;
     const conferir = async () => {
       try {
@@ -37,11 +41,13 @@ export default function AvisoPropostaAceita() {
         const lista: Aceita[] = (j.propostas || [])
           .filter((p: any) => p.status === "aceita" && !p.dados?.contrato_gerado && p.respondida_em && new Date(p.respondida_em).getTime() > semana && !ja.includes(p.id))
           .map((p: any) => ({ id: p.id, cliente_nome: p.cliente_nome, numero: p.numero, respondida_em: p.respondida_em, total: Number(p.tipo === "imovel" ? p.resultado?.diferenca_total : p.resultado?.economia_total) || 0 }));
-        if (!parar) setPendentes(lista);
+        if (parar || jaMostrouHoje(wsId)) return;
+        if (lista.length) { try { localStorage.setItem(CHAVE_DIA + ":" + wsId, hoje()); } catch {} parar = true; clearInterval(t); }
+        setPendentes(lista);
       } catch { /* tenta de novo no próximo minuto */ }
     };
+    const t = setInterval(() => conferir(), 60_000);
     conferir();
-    const t = setInterval(conferir, 60_000);
     return () => { parar = true; clearInterval(t); };
   }, [wsId, carregado, modulos.revisional]);
 
