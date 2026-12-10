@@ -374,7 +374,25 @@ module.exports = function criar({ ctx, log, previous }) {
     //    Desqualificado: etiqueta e encerra. Qualificado: de dia vai para a roleta; de noite a Júlia
     //    segue sozinha (análise e proposta) com o que o funil colheu.
     // Click/Aprove: a Júlia não simula nem manda proposta. Depois do funil, quem segue é o especialista.
-    if (nicho.so_triagem && s.funil_ok) { s.pendentes = []; await salvar(); return { parar: true }; }
+    if (nicho.so_triagem && s.funil_ok) {
+      // Conversa que já passou do funil (inclusive as que a versão antiga levou para a análise):
+      // uma mensagem só avisando quem segue, e vai para Aguardando (de noite sem roleta).
+      if (!s.qualificado) {
+        const nome = s.funil?.nome ? ', ' + s.funil.nome : '';
+        const msg = noite
+          ? `Obrigada${nome}! 😊 Agora estamos fora do horário comercial, mas fica tranquilo: ${proximoDiaUtil()}, no primeiro horário, um especialista vai entrar em contato pra dar sequência e tirar todas as suas dúvidas.`
+          : `Obrigada${nome}! Um especialista vai continuar com você aqui mesmo, em instantes. 😊`;
+        await enviar(msg);
+        s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }, { role: 'assistant', content: msg }].slice(-40);
+        s.qualificado = { motivo: 'funil: qualificado (passou do funil)', resumo: JSON.stringify(s.funil || {}).slice(0, 500), em: new Date().toISOString() };
+        const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
+        s.pendentes = []; await salvar();
+        const vendedor = await paraAguardando(ctx, meta, fila, noite);
+        log(meta.numero, `funil: já qualificado → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'}`);
+        return { parar: true };
+      }
+      s.pendentes = []; await salvar(); return { parar: true };
+    }
     if (nicho.so_triagem) {
       const fu = (() => { const p = require.resolve('./funil.cjs'); delete require.cache[p]; return require(p); })();
       const anexo = /\[(?:img|file):/i.test(bruto);
