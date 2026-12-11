@@ -121,4 +121,46 @@ const EXPLICACAO = [
   'A revisional é uma análise do seu contrato. Muitos bancos cobram juros acima do permitido, e quando isso acontece dá pra baixar o valor da parcela e até recuperar o que foi pago a mais.',
 ];
 
-module.exports = { passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO };
+// ═══════════════════════════════════════════════════════════════════════
+// FUNIL DE UMA MENSAGEM (nicho.funil_unico, pedido da Click em 11/12):
+// a Júlia manda só a saudação com a pergunta do tipo. Na resposta:
+//   empréstimo (ou não tem financiamento) → DESQUALIFICADO e encerra;
+//   qualquer outra coisa → a consultora assume (Semi-Qualificado quando disse o tipo).
+// ═══════════════════════════════════════════════════════════════════════
+function saudacaoUnica({ nomeIA = 'Júlia', empresa = '', saudacao = 'bom dia' }) {
+  return `Olá, ${saudacao}! Me chamo ${nomeIA} e vou te auxiliar no seu atendimento${empresa ? ' aqui na *' + empresa + '*' : ''}. Hoje, qual tipo de financiamento você possui: veículo, imóvel ou empréstimo?`;
+}
+
+/** Classifica a resposta: veiculo | imovel | maquinas | emprestimo | nao_tem | indefinido. */
+async function classificarTipo({ apiKey, modelo = 'gpt-4.1-mini', pergunta, resposta }) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: modelo, temperature: 0, response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: [
+            'Classifique a resposta de um cliente de um escritório que revisa financiamentos que a pessoa JÁ TEM.',
+            'Responda SÓ JSON {"tipo": "..."} com um destes valores:',
+            '- "veiculo": financiamento de carro, moto, caminhão, veículo;',
+            '- "imovel": financiamento de casa, apartamento, terreno, imóvel (inclusive Minha Casa Minha Vida);',
+            '- "maquinas": financiamento de máquinas, trator, equipamento;',
+            '- "emprestimo": qualquer empréstimo (pessoal, consignado, INSS, CLT, servidor, crédito pessoal, capital de giro, empréstimo da empresa), cartão, cheque especial;',
+            '- "nao_tem": disse claramente que não tem financiamento, quer fazer um novo, consórcio, ou não quer;',
+            '- "indefinido": qualquer outra coisa (só cumprimento, pergunta, áudio, nome, resposta vaga).',
+            'Se citou financiamento de veículo/imóvel/máquinas E empréstimo, escolha o financiamento.',
+          ].join('\n') },
+          { role: 'user', content: `Pergunta feita: ${pergunta || '(nenhuma ainda)'}\nResposta do cliente: ${resposta}` },
+        ],
+      }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j?.error?.message || 'OpenAI ' + r.status);
+    const o = JSON.parse(j.choices[0].message.content || '{}');
+    return ['veiculo', 'imovel', 'maquinas', 'emprestimo', 'nao_tem'].includes(o.tipo) ? o.tipo : 'indefinido';
+  } finally { clearTimeout(t); }
+}
+
+module.exports = { passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO, saudacaoUnica, classificarTipo };

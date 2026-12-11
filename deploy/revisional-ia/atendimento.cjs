@@ -354,10 +354,12 @@ module.exports = function criar({ ctx, log, previous }) {
     if (!s.pendentes.length) {
       if (!s.apresentou) {
         const sd = saudacao();
-        const a = nicho.so_triagem
+        const a = nicho.so_triagem && nicho.funil_unico
+          ? (() => { const p = require.resolve('./funil.cjs'); delete require.cache[p]; return require(p); })().saudacaoUnica({ nomeIA: assistente.nome || 'Júlia', empresa: assistente.empresa || '', saudacao: saudacao() })
+          : nicho.so_triagem
           ? `Oi, ${sd}! 😊 Eu sou a ${assistente.nome || 'Júlia'}, assistente virtual${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Como posso te chamar?`
           : String(assistente.apresentacao || `Oi, ${sd}! 😊 Eu sou a ${assistente.nome || 'Júlia'}, assistente virtual${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra gente começar, me conta: ${nicho.sem_emprestimo ? 'você tem hoje algum financiamento de imóvel, de veículo, de máquinas ou capital de giro?' : 'você tem hoje algum financiamento de imóvel, de carro ou um empréstimo ativo?'}`);
-        await enviar(a); s.apresentou = true; s.historico.push({ role: 'assistant', content: a }); await salvar();
+        await enviar(a); s.apresentou = true; if (nicho.so_triagem && nicho.funil_unico) s.unico = true; s.historico.push({ role: 'assistant', content: a }); await salvar();
       }
       return { aguardarInput: true };
     }
@@ -388,6 +390,61 @@ module.exports = function criar({ ctx, log, previous }) {
     //    Desqualificado: etiqueta e encerra. Qualificado: de dia vai para a roleta; de noite a Júlia
     //    segue sozinha (análise e proposta) com o que o funil colheu.
     // Click/Aprove: a Júlia não simula nem manda proposta. Depois do funil, quem segue é o especialista.
+    // ── Funil de UMA mensagem (nicho.funil_unico, Click/Aprove desde 11/12): saudação com "veículo, imóvel ou
+    //    empréstimo?". Empréstimo / não tem → DESQUALIFICADO e encerra. O resto → consultora assume, sem mais perguntas.
+    if (nicho.so_triagem && nicho.funil_unico && !s.funil_ok) {
+      const fu = (() => { const p = require.resolve('./funil.cjs'); delete require.cache[p]; return require(p); })();
+      s.unico = true;
+      if (/^\s*\[sistema\]/i.test(bruto)) { s.pendentes = []; await salvar(); return { aguardarInput: true }; }
+      const pergunta = fu.saudacaoUnica({ nomeIA: assistente.nome || 'Júlia', empresa: assistente.empresa || '', saudacao: saudacao() });
+      const anexo = /\[(?:img|file):/i.test(bruto);
+      let tipo = 'indefinido';
+      if (!anexo) {
+        const ultima = [...s.historico].reverse().find((m) => m.role === 'assistant')?.content;
+        try { tipo = await fu.classificarTipo({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: s.apresentou ? ultima : null, resposta: bruto.slice(0, 1500) }); }
+        catch (e) { log(meta.numero, 'funil único: ' + e.message); }
+      }
+      s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }].slice(-40);
+      // 1ª mensagem do cliente sem dizer o tipo: manda a pergunta (a única mensagem da Júlia) e espera.
+      if (!s.apresentou && !anexo && tipo === 'indefinido') {
+        await enviar(pergunta); s.apresentou = true;
+        s.historico = [...s.historico, { role: 'assistant', content: pergunta }].slice(-40);
+        s.pendentes = []; await salvar();
+        log(meta.numero, 'funil único: pergunta enviada');
+        return { aguardarInput: true };
+      }
+      s.apresentou = true; s.pendentes = [];
+      s.funil = { ...(s.funil || {}), tipo: tipo === 'indefinido' ? (s.funil?.tipo || '') : tipo, ...(anexo ? { doc: true } : {}) };
+      if (tipo === 'emprestimo' || tipo === 'nao_tem') {
+        const msg = tipo === 'emprestimo'
+          ? 'Entendi! Aqui a gente trabalha só com revisão de financiamento de veículo e imóvel, empréstimo não entra. Obrigada pelo contato! 😊'
+          : 'Entendi! Aqui a gente trabalha só com revisão de financiamentos que você já tem. Obrigada pelo contato! 😊';
+        await enviar(msg);
+        s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+        s.etq_qualif = 'desq'; s.encerrado = true; s.desqualificado = tipo === 'emprestimo' ? 'empréstimo' : 'não tem financiamento'; await salvar();
+        etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'desq', log);
+        etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'sem_revisional', log);
+        await encerrarDesqualificado(ctx, meta, log);
+        log(meta.numero, 'funil único: DESQUALIFICADO e encerrado: ' + s.desqualificado);
+        return { parar: true };
+      }
+      // Financiamento (ou resposta que a consultora precisa ver): passa sem mais perguntas.
+      if (['veiculo', 'imovel', 'maquinas'].includes(tipo) || anexo) {
+        s.etq_qualif = 'semi'; etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'semi', log);
+      }
+      if (noite) {
+        const msg = `Obrigada! 😊 Agora estamos fora do horário comercial, mas fica tranquilo: ${proximoDiaUtil()}, no primeiro horário, uma consultora vai te chamar aqui.`;
+        await enviar(msg);
+        s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+      }
+      s.funil_ok = true;
+      s.qualificado = { motivo: 'funil único: ' + (tipo === 'indefinido' ? (anexo ? 'mandou arquivo' : 'resposta vaga') : tipo), resumo: JSON.stringify(s.funil).slice(0, 500), em: new Date().toISOString() };
+      await salvar();
+      const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
+      const vendedor = await paraAguardando(ctx, meta, fila, noite);
+      log(meta.numero, `funil único: ${tipo}${noite ? ' (fora do horário)' : ''} → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'}`);
+      return { parar: true };
+    }
     if (nicho.so_triagem && s.funil_ok) {
       // Conversa que já passou do funil (inclusive as que a versão antiga levou para a análise):
       // uma mensagem só avisando quem segue, e vai para Aguardando (de noite sem roleta).

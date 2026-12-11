@@ -284,7 +284,7 @@ async function lembretes(ctx) {
     try {
       const v = typeof row.variaveis === 'string' ? ler(row.variaveis) : row.variaveis || {};
       const s = ler(v.__revisional_ia);
-      if (s.encerrado || s.qualificado || !s.apresentou) continue;
+      if (s.encerrado || s.qualificado || !s.apresentou || s.unico) continue; // funil de 1 mensagem: sem lembrete
       const ehTriagem = idsTriagem.has(Number(row.fluxo_id));
       if (ehTriagem && expedienteAgora) continue;
       const PASSOS = ehTriagem ? LEMB_TRIAGEM_MIN : LEMB_MIN, INTERVALO = ehTriagem ? 480 : LEMB_INTERVALO_MIN;
