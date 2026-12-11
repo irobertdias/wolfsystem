@@ -1,5 +1,6 @@
 "use client";
 import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import LigacaoWaba from "./LigacaoWaba";
 import { extrairDadosConversa, camposFaltando, mensagemPedirFaltantes, codificarPre, ROTULOS, type CampoRev } from "../../lib/revisional-extrair";
 import { calcularVeiculo, normalizarVeiculo } from "../../lib/revisional";
 import { msgAvaliacao, msgBoasVindas, msgIndicacao } from "../../lib/revisional-posvenda";
@@ -495,6 +496,7 @@ export function ChatSection() {
   const carregarRetornos = async () => { try { setRetornos((await chamarRetornos("GET")).itens || []); } catch {} };
   useEffect(() => { if (temRev && wsId) void carregarRetornos(); }, [temRev, wsId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [showLigar, setShowLigar] = useState(false);
+  const [ligacaoWaba, setLigacaoWaba] = useState<{ numero: string; nome: string; canalId: number | string } | null>(null);
   useEffect(() => { setShowRetorno(false); }, [numeroRev]);
   const fim8 = (n: unknown) => String(n || "").replace(/\D/g, "").slice(-8);
   const retornoDaConversa = numeroRev ? retornos.find((r) => fim8(r.numero) === fim8(numeroRev) && Date.parse(r.quando) > Date.now() - 86400000) : undefined;
@@ -3499,6 +3501,12 @@ export function ChatSection() {
                             <>
                               <div onClick={() => setShowLigar(false)} style={{ position: "fixed", inset: 0, zIndex: 109 }} />
                               <div style={{ position: "absolute", top: 46, right: 0, zIndex: 110, width: 290, background: "#fff", borderRadius: 14, boxShadow: "0 18px 40px -12px rgba(16,24,40,.35)", padding: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                                {ehCanalWaba && (
+                                  <button onClick={() => { setLigacaoWaba({ numero: fone, nome: atendimentoAtivo.nome, canalId: atendimentoAtivo.canal_id ?? "" }); setShowLigar(false); }}
+                                    style={{ textAlign: "left", border: "1px solid #BBF7D0", cursor: "pointer", color: "#0F172A", padding: "10px 12px", borderRadius: 10, background: "#F0FDF4", fontSize: 13 }}>
+                                    <b>🟢 Ligar pelo WhatsApp</b><div style={{ fontSize: 11.5, color: "#64748B" }}>Manda o pedido de autorização; quando o cliente permitir, a ligação começa aqui pelo computador</div>
+                                  </button>
+                                )}
                                 <a href={`tel:+${fone}`} onClick={() => setShowLigar(false)} style={{ textDecoration: "none", color: "#0F172A", padding: "10px 12px", borderRadius: 10, background: "#F7FAF9", fontSize: 13 }}>
                                   <b>📱 Ligar pelo celular</b><div style={{ fontSize: 11.5, color: "#64748B" }}>Abre a ligação no seu celular (no PC, pelo app Vincular ao Celular)</div>
                                 </a>
@@ -4162,6 +4170,7 @@ export function ChatSection() {
         </div>
       )}
 
+      {ligacaoWaba && <LigacaoWaba numero={ligacaoWaba.numero} nome={ligacaoWaba.nome} canalId={ligacaoWaba.canalId} workspaceId={wsId} onFechar={() => setLigacaoWaba(null)} />}
       {/* 🆕 MODAL TEMPLATE WABA — escolher template aprovado + preencher variáveis + enviar */}
       {showTemplateModal && atendimentoAtivo && (
         <div onClick={() => !enviandoTemplate && setShowTemplateModal(false)}

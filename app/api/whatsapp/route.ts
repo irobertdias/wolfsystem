@@ -45,6 +45,7 @@ async function consultarWhatsapp(url: string, init: RequestInit, permitirNovaTen
 }
 function normalizarRota(valor: string) { const rota = decodeURIComponent(valor || "status").replace(/^\/+|\/+$/g, ""); if (!/^[a-z0-9_\-/:]+$/i.test(rota) || rota.includes("..") || rota.includes("//")) throw Object.assign(new Error("Rota inválida"), { statusCode: 400 }); return rota; }
 function exigirPermissaoDaRota(acesso: AcessoWolf, rota: string, metodo: string) {
+  if (rota.startsWith("ligacao-waba/")) return exigirPermissao(acesso, "chat_proprio", "chat_todos");
   if (rota.startsWith("disparos/")) return exigirPermissao(acesso, "disparo_enviar");
   if (rota.startsWith("templates/") || rota.startsWith("waba/")) return exigirPermissao(acesso, "templates_waba", "conexoes");
   if (rota.startsWith("validar-numeros") || rota.startsWith("validacao-numeros")) return exigirPermissao(acesso, "disparo_enviar");
@@ -61,7 +62,7 @@ function exigirPermissaoDaRota(acesso: AcessoWolf, rota: string, metodo: string)
 async function exigirEscopoDoAtendimento(acesso: AcessoWolf, rota: string, body: Record<string, unknown>) {
   if (acesso.isSuperAdmin || acesso.isDono || acesso.isAdministrador || acesso.permissoes.chat_todos === true || rota === "assumir") return;
   if (acesso.permissoes.chat_proprio !== true) return;
-  if (!["enviar", "enviar-template", "enviar-midia-url", "apagar-mensagem", "editar-mensagem", "finalizar", "devolver"].includes(rota)) return;
+  if (!["enviar", "enviar-template", "enviar-midia-url", "apagar-mensagem", "editar-mensagem", "finalizar", "devolver", "ligacao-waba/permissao", "ligacao-waba/iniciar"].includes(rota)) return;
   let numero = String(body.numero || ""); let canalId = String(body.canalId || body.canal_id || "");
   if ((rota === "apagar-mensagem" || rota === "editar-mensagem") && body.mensagemId) {
     const { data: mensagem } = await supabaseServer.from("mensagens").select("numero,canal_id").eq("id", body.mensagemId).eq("workspace_id", acesso.workspaceId).maybeSingle();

@@ -89,6 +89,13 @@ app.post("/webhook/meta", async (req, res) => {
           continue;
         }
 
+        // Ligação pelo WhatsApp (Cloud API Calling): eventos de chamada e status do tipo "call".
+        if (change.field === "calls" || (Array.isArray(value?.statuses) && value.statuses.some(s => s?.type === "call"))) {
+          try { if (typeof ctx.ligacaoWabaWebhook === "function") await ctx.ligacaoWabaWebhook(canal, value); }
+          catch (e) { console.error("[Ligacao WABA] erro no webhook:", e.message); }
+          if (change.field === "calls") continue;
+        }
+
         if (value?.statuses && Array.isArray(value.statuses)) {
           for (const st of value.statuses) {
             try {
@@ -197,6 +204,13 @@ app.post("/webhook/meta", async (req, res) => {
           // retornoBkoWaba: remetente só é confiável após verificar a assinatura Meta.
           if (typeof ctx.tratarRetornoBko === 'function' && await ctx.tratarRetornoBko({ workspaceId, canalId, numero: numeroRaw, mensagem: msg.text?.body || '', messageId: msg.id, quotedId: msg.context?.id || null, verificado: ctx.assinaturaBkoValida(req) && String(value.metadata?.phone_number_id || '') === String(canal.phone_number_id || '') })) continue;
 
+
+          // Cliente respondeu ao pedido de autorização para ligar.
+          if (msg.type === "interactive" && msg.interactive?.type === "call_permission_reply") {
+            try { if (typeof ctx.ligacaoWabaPermissaoResposta === "function") await ctx.ligacaoWabaPermissaoResposta(canal, msg, nomeContato); }
+            catch (e) { console.error("[Ligacao WABA] erro na resposta de permissão:", e.message); }
+            continue;
+          }
 
           // Wolf Sign: resposta da tela de assinatura (WhatsApp Flow).
           if (msg.type === "interactive" && msg.interactive?.type === "nfm_reply" && typeof ctx.tratarFlowAssinatura === "function") {
