@@ -610,6 +610,8 @@ export default function ContratosPage() {
     }));
   }
 
+  const canalWaba = conexoes.find(c => String(c.id) === String(formContrato.canal_id))?.tipo === "waba";
+
   function alterarCanal(canal_id: string) {
     setFormContrato(atual => ({
       ...atual,
@@ -629,6 +631,9 @@ export default function ContratosPage() {
     }
     if (formContrato.assinatura_opcoes_cliente.exigir_otp && formContrato.otp_meio_cliente === "whatsapp" && (!formContrato.canal_id || formContrato.telefone.replace(/\D/g, "").length < 10)) {
       setErro("Para OTP por WhatsApp, selecione o canal e informe o telefone do cliente"); return;
+    }
+    if (formContrato.assinatura_opcoes_cliente.whatsapp_flow && canalWaba && formContrato.telefone.replace(/\D/g, "").length < 10) {
+      setErro("Para assinar pelo WhatsApp, informe o telefone WhatsApp do cliente"); return;
     }
     const participanteInvalido = formContrato.participantes_adicionais.find(item =>
       item.nome.trim().length < 3 ||
@@ -960,8 +965,8 @@ export default function ContratosPage() {
             <section className={styles.full + " " + styles.participantsBox}>
               <b>Como cada pessoa vai assinar</b>
               <p>Escolha as etapas para cada participante. A assinatura desenhada e o aceite do contrato são obrigatórios.</p>
-              <OpcoesAssinaturaEditor titulo="Representante da empresa" valor={formContrato.assinatura_opcoes_representante} onChange={valor => setFormContrato({ ...formContrato, assinatura_opcoes_representante: valor })}/>
-              <OpcoesAssinaturaEditor titulo="Cliente" valor={formContrato.assinatura_opcoes_cliente} onChange={valor => setFormContrato({ ...formContrato, assinatura_opcoes_cliente: valor })}/>
+              <OpcoesAssinaturaEditor podeWhatsapp={canalWaba} titulo="Representante da empresa" valor={formContrato.assinatura_opcoes_representante} onChange={valor => setFormContrato({ ...formContrato, assinatura_opcoes_representante: valor })}/>
+              <OpcoesAssinaturaEditor podeWhatsapp={canalWaba} titulo="Cliente" valor={formContrato.assinatura_opcoes_cliente} onChange={valor => setFormContrato({ ...formContrato, assinatura_opcoes_cliente: valor })}/>
             </section>
             <section className={styles.full + " " + styles.participantsBox}>
               <div className={styles.participantsHeader}>
@@ -994,7 +999,7 @@ export default function ContratosPage() {
                         </select>
                       </label>
                     </div>
-                    <OpcoesAssinaturaEditor titulo="Etapas deste participante" valor={participante.assinatura_opcoes} onChange={valor => atualizarParticipante(participante.id_local, { assinatura_opcoes: valor })}/>
+                    <OpcoesAssinaturaEditor podeWhatsapp={canalWaba} titulo="Etapas deste participante" valor={participante.assinatura_opcoes} onChange={valor => atualizarParticipante(participante.id_local, { assinatura_opcoes: valor })}/>
                   </div>)}
             </section>
             <label className={styles.full}>Título do contrato<input value={formContrato.titulo} onChange={e => setFormContrato({ ...formContrato, titulo: e.target.value })}/></label>
@@ -1016,15 +1021,21 @@ export default function ContratosPage() {
 function Audit({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return <div className={styles.auditItem}><small>{label}</small><b className={mono ? styles.mono : ""} title={value}>{value}</b></div>;
 }
-function OpcoesAssinaturaEditor({ titulo, valor, onChange }: { titulo: string; valor: OpcoesAssinatura; onChange: (valor: OpcoesAssinatura) => void }) {
+function OpcoesAssinaturaEditor({ titulo, valor, onChange, podeWhatsapp = false }: { titulo: string; valor: OpcoesAssinatura; onChange: (valor: OpcoesAssinatura) => void; podeWhatsapp?: boolean }) {
+  const rapido = valor.whatsapp_flow === true;
   return <fieldset className={styles.participantCard}>
     <legend>{titulo}</legend>
-    <div className={styles.participantGrid}>
+    {podeWhatsapp && <label className={styles.checkLabel} style={{ background: rapido ? "#ECFDF3" : "#F8FAFC", border: `1px solid ${rapido ? "#86EFAC" : "#E2E8F0"}`, borderRadius: 10, padding: "10px 12px", marginBottom: 10, alignItems: "flex-start" }}>
+      <input type="checkbox" checked={rapido} onChange={e => onChange(e.target.checked ? { exigir_otp: false, facial: "nenhuma", exigir_documento_identidade: false, whatsapp_flow: true } : { exigir_otp: true, facial: "foto", exigir_documento_identidade: false, whatsapp_flow: false })}/>
+      <span><b>⚡ Assinar pelo WhatsApp (rápido)</b><br/><small>A pessoa recebe o botão &quot;Acessar o documento&quot;, abre a tela dentro do WhatsApp, marca o aceite e toca em Assinar. A prova é o próprio número de WhatsApp, com data e hora. Precisa do telefone preenchido.</small></span>
+    </label>}
+    {rapido && !podeWhatsapp && <p style={{ color: "#B45309", fontSize: 12, margin: "0 0 8px" }}>A assinatura pelo WhatsApp só funciona em canal da API oficial. Sem ele, a pessoa recebe o link normal.</p>}
+    {!rapido && <div className={styles.participantGrid}>
       <label>Captura facial<select value={valor.facial} onChange={e => onChange({ ...valor, facial: e.target.value as OpcoesAssinatura["facial"] })}>
         <option value="nenhuma">Sem foto facial</option><option value="foto">Somente foto facial / selfie</option><option value="guiada">Captura facial guiada</option>
       </select><small>A captura guiada orienta sorriso e movimento; não compara biometria com um documento.</small></label>
       <label className={styles.checkLabel}><input type="checkbox" checked={valor.exigir_otp} onChange={e => onChange({ ...valor, exigir_otp: e.target.checked })}/> Exigir código de confirmação (token)</label>
       <label className={styles.checkLabel}><input type="checkbox" checked={valor.exigir_documento_identidade} onChange={e => onChange({ ...valor, exigir_documento_identidade: e.target.checked })}/> Exigir documento de identidade (frente e verso)</label>
-    </div>
+    </div>}
   </fieldset>;
 }
