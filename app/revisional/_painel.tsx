@@ -136,10 +136,25 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
     })();
   }, []);
 
+  // Lista paginada no servidor: 100 por página, busca feita no banco (acha proposta antiga).
+  const [pagina, setPagina] = useState(1);
+  const [filtro, setFiltro] = useState("");
+  const [busca, setBusca] = useState("");
+  const [total, setTotal] = useState(0);
+  const [porPagina, setPorPagina] = useState(100);
+  const [contagem, setContagem] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const t = setTimeout(() => { setBusca(filtro.trim()); setPagina(1); }, 400);
+    return () => clearTimeout(t);
+  }, [filtro]);
+
   const carregar = useCallback(async () => {
     try {
-      const d = await api("/api/revisional/propostas");
+      const d = await api(`/api/revisional/propostas?pagina=${pagina}${busca ? `&busca=${encodeURIComponent(busca)}` : ""}`);
       setPropostas(d.propostas);
+      setTotal(Number(d.total) || 0);
+      setPorPagina(Number(d.por_pagina) || 100);
+      setContagem(d.contagem || {});
       setConfig(d.config);
       setPodeConfigurar(d.podeConfigurar);
       setPodeExcluir(!!d.podeExcluir);
@@ -149,7 +164,7 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
       setErroAcesso(e.message);
       setBloqueado(e.status === 403);
     }
-  }, []);
+  }, [pagina, busca]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -179,7 +194,7 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
     );
   }
 
-  const contagem = propostas.reduce<Record<string, number>>((acc, p) => { acc[p.status] = (acc[p.status] || 0) + 1; return acc; }, {});
+  const paginas = Math.max(1, Math.ceil(total / porPagina));
 
   const abas = (
     <nav className="ml-auto flex gap-1 rounded-[13px] bg-white p-1 shadow-[0_1px_2px_rgba(16,24,40,.05),0_6px_16px_-10px_rgba(16,24,40,.2)]">
@@ -187,7 +202,7 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
         <button key={k} onClick={() => { if (k === "nova") setEditando(null); setAba(k); }}
           className={`flex items-center gap-1.5 rounded-[9px] px-[15px] py-[9px] text-[13px] transition ${aba === k ? "bg-[var(--w-600)] font-extrabold text-white shadow-[0_8px_18px_-8px_rgba(5,150,105,.7)]" : "font-semibold text-[#475569] hover:bg-[#F3F6F5]"}`}>
           {t}
-          {k === "lista" && <span className={`rounded-full px-1.5 text-[11px] font-extrabold ${aba === k ? "bg-white/20 text-white" : "bg-[var(--w-50)] text-[var(--w-700)]"}`}>{propostas.length}</span>}
+          {k === "lista" && <span className={`rounded-full px-1.5 text-[11px] font-extrabold ${aba === k ? "bg-white/20 text-white" : "bg-[var(--w-50)] text-[var(--w-700)]"}`}>{total}</span>}
         </button>
       ))}
     </nav>
@@ -268,7 +283,23 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
               ))}
             </div>
             <ListaPropostas propostas={propostas} config={config} podeExcluir={podeExcluir} vendedor={usuarioNome} onMudou={() => void carregar()}
+              filtro={filtro} onFiltro={setFiltro}
               onEditar={(p) => { setEditando(p); setAba("nova"); window.scrollTo({ top: 0 }); }} />
+            {paginas > 1 && (
+              <div className="flex flex-wrap items-center justify-center gap-2 text-[13px]">
+                <button disabled={pagina <= 1} onClick={() => { setPagina(1); window.scrollTo({ top: 0 }); }}
+                  className="rounded-[10px] bg-white px-3 py-2 font-bold text-[#475569] shadow-[0_1px_2px_rgba(16,24,40,.06)] disabled:opacity-40">« Primeira</button>
+                <button disabled={pagina <= 1} onClick={() => { setPagina((x) => x - 1); window.scrollTo({ top: 0 }); }}
+                  className="rounded-[10px] bg-white px-3 py-2 font-bold text-[#475569] shadow-[0_1px_2px_rgba(16,24,40,.06)] disabled:opacity-40">‹ Anterior</button>
+                <span className="px-2 font-semibold text-[#64748B]">
+                  Página <b className="text-[#0F172A]">{pagina}</b> de <b className="text-[#0F172A]">{paginas}</b> · {(pagina - 1) * porPagina + 1}–{Math.min(pagina * porPagina, total)} de {total}
+                </span>
+                <button disabled={pagina >= paginas} onClick={() => { setPagina((x) => x + 1); window.scrollTo({ top: 0 }); }}
+                  className="rounded-[10px] bg-white px-3 py-2 font-bold text-[#475569] shadow-[0_1px_2px_rgba(16,24,40,.06)] disabled:opacity-40">Próxima ›</button>
+                <button disabled={pagina >= paginas} onClick={() => { setPagina(paginas); window.scrollTo({ top: 0 }); }}
+                  className="rounded-[10px] bg-white px-3 py-2 font-bold text-[#475569] shadow-[0_1px_2px_rgba(16,24,40,.06)] disabled:opacity-40">Última »</button>
+              </div>
+            )}
           </>
         )}
         {aba === "config" && config && <Configuracoes config={config} onSalvo={(c) => setConfig(c)} />}
@@ -753,10 +784,11 @@ function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pr
 }
 
 /* ---------- lista ---------- */
-function ListaPropostas({ propostas, config, podeExcluir, onMudou, onEditar, vendedor = "" }: { propostas: PropostaLista[]; config: Config | null; podeExcluir: boolean; onMudou: () => void; onEditar: (p: PropostaLista) => void; vendedor?: string }) {
-  const [filtro, setFiltro] = useState("");
+function ListaPropostas({ propostas, config, podeExcluir, onMudou, onEditar, vendedor = "", filtro, onFiltro }: { propostas: PropostaLista[]; config: Config | null; podeExcluir: boolean; onMudou: () => void; onEditar: (p: PropostaLista) => void; vendedor?: string; filtro: string; onFiltro: (v: string) => void }) {
   const [ocupado, setOcupado] = useState("");
-  const lista = propostas.filter((p) => !filtro || `${p.cliente_nome} ${p.cliente_documento} ${p.numero}`.toLowerCase().includes(filtro.toLowerCase()));
+  const setFiltro = onFiltro;
+  // A busca é feita no servidor (todas as páginas); a lista já chega filtrada.
+  const lista = propostas;
 
   async function acao(p: PropostaLista, a: "cancelar" | "renovar") {
     if (a === "cancelar" && !confirm(`Cancelar a proposta de ${p.cliente_nome}? O link deixa de funcionar.`)) return;

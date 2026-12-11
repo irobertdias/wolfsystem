@@ -29,15 +29,51 @@ export async function GET(request: NextRequest) {
         usuario: { email: acesso.email, nome: String(acesso.user.user_metadata?.nome || acesso.user.user_metadata?.full_name || "") },
       }, { headers: SEM_CACHE });
     }
-    let query = supabaseServer
+    // ?pagina=N (tela de propostas): 100 por página, busca feita no banco e contagem por status de todas.
+    // Sem ?pagina, continua devolvendo as 300 mais recentes (outras telas usam assim).
+    const sp = request.nextUrl.searchParams;
+    const paginado = sp.has("pagina");
+    const pagina = Math.max(1, Math.floor(Number(sp.get("pagina")) || 1));
+    const POR_PAGINA = 100;
+    const busca = String(sp.get("busca") || "").replace(/[,()%*\\"']/g, " ").trim().slice(0, 80);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const filtrar = (q: any) => {
+      let r = q.eq("workspace_id", acesso.workspaceId);
+      if (!veTodas(acesso)) r = r.eq("consultor_email", acesso.email);
+      if (paginado && busca) {
+        const digitos = busca.replace(/\D/g, "");
+        const partes = [`cliente_nome.ilike.%${busca}%`, `numero.ilike.%${busca}%`];
+        if (digitos.length >= 3) partes.push(`cliente_documento.ilike.%${digitos}%`, `cliente_telefone.ilike.%${digitos}%`);
+        r = r.or(partes.join(","));
+      }
+      return r;
+    };
+    let query = filtrar(supabaseServer
       .from("revisional_propostas")
-      .select("id,numero,token,tipo,status,cliente_nome,cliente_documento,cliente_telefone,consultor_nome,consultor_email,resultado,dados,empresa,expira_em,visualizada_em,visualizacoes,respondida_em,motivo_recusa,created_at")
-      .eq("workspace_id", acesso.workspaceId)
-      .order("created_at", { ascending: false })
-      .limit(300);
-    if (!veTodas(acesso)) query = query.eq("consultor_email", acesso.email);
-    const { data: base, error } = await query;
+      .select("id,numero,token,tipo,status,cliente_nome,cliente_documento,cliente_telefone,consultor_nome,consultor_email,resultado,dados,empresa,expira_em,visualizada_em,visualizacoes,respondida_em,motivo_recusa,created_at", { count: paginado ? "exact" : undefined }))
+      .order("created_at", { ascending: false });
+    query = paginado ? query.range((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA - 1) : query.limit(300);
+    const { data: base, error, count } = await query;
     if (error) throw error;
+    // Contagem por status (respeita a busca), contando como expirada a enviada/visualizada que já venceu.
+    let contagem: Record<string, number> | null = null;
+    if (paginado) {
+      const agora = new Date().toISOString();
+      const contar = async (f: (q: any) => any) => {
+        const { count: c, error: e } = await f(filtrar(supabaseServer.from("revisional_propostas").select("id", { count: "exact", head: true }) as any));
+        if (e) throw e;
+        return c || 0;
+      };
+      const [env, vis, ace, rec, exp, venc] = await Promise.all([
+        contar((q) => q.eq("status", "enviada").gt("expira_em", agora)),
+        contar((q) => q.eq("status", "visualizada").gt("expira_em", agora)),
+        contar((q) => q.eq("status", "aceita")),
+        contar((q) => q.eq("status", "recusada")),
+        contar((q) => q.eq("status", "expirada")),
+        contar((q) => q.in("status", ["enviada", "visualizada"]).lte("expira_em", agora)),
+      ]);
+      contagem = { enviada: env, visualizada: vis, aceita: ace, recusada: rec, expirada: exp + venc };
+    }
     const data = [...(base || [])];
     // ?incluir=<id>: a proposta do cliente que este vendedor está atendendo (ex.: feita pela IA) — para gerar o contrato pelo chat.
     const incluir = request.nextUrl.searchParams.get("incluir") || "";
@@ -56,6 +92,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       propostas,
+      ...(paginado ? { total: count || 0, pagina, por_pagina: POR_PAGINA, contagem } : {}),
       config,
       // honorários e modelos de documentos (fin_config é lido aqui no servidor:
       // pelo navegador o banco só libera para o dono/administrador)
