@@ -91,7 +91,7 @@ async function entregarDeManha(ctx) {
       const v = typeof row.variaveis === 'string' ? ler(row.variaveis) : row.variaveis || {};
       const s = ler(v.__revisional_ia);
       if (!s.noite || s.qualificado || s.encerrado) continue;
-      if (s.unico && s.etq_qualif !== 'semi') continue; // funil novo: sem saber se é financiamento, não vai à roleta
+      if (s.etq_qualif !== 'semi') continue; // sem saber se é financiamento, não vai à roleta (14/12)
       const { data: at } = await db.from('atendimentos').select('id,numero,atendente,fila,bloqueado_ia,bloqueado_fluxo,bloqueado_typebot')
         .eq('workspace_id', row.workspace_id).eq('canal_id', row.canal_id).eq('numero', row.numero).neq('status', 'resolvido').order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (!at || (at.bloqueado_ia && at.bloqueado_fluxo && at.bloqueado_typebot)) continue;

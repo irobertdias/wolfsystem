@@ -38,6 +38,7 @@ const VERTICAL_POR_WORKSPACE: Record<string, Vertical> = {
   blennerjuridico: "consignado",
   teste1: "revisional",
   aproveconsultoria: "revisional", // Aprove Consultoria: escritório de revisão de contratos financeiros
+  clickconsultoria: "revisional",  // Click Consultoria: idem (fixo aqui para não depender do carregamento)
 };
 
 // Tipo lido do banco (workspaces.vertical), preenchido pelo useWorkspace.
