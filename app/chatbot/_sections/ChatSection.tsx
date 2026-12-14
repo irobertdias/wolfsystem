@@ -2280,6 +2280,8 @@ export function ChatSection() {
     // Antes, exigir atendente === meu email aqui significava que um lead sem atendente
     // (BOT ou vazio) NUNCA batia com ninguém — a aba inteira ficava invisível pra
     // qualquer atendente sem chat_todos, mesmo estando na fila certa.
+    // Revisional (Click/Aprove): vendedor não vê o que está com a IA (Automático) — só Aguardando e os seus.
+    if (aba === "automatico" && ehRevisional(wsId)) return false;
     if (aba === "automatico" || aba === "aguardando") return true;
 
     // "abertos"/"finalizados": aqui sim, "somente os meus".
@@ -3075,8 +3077,9 @@ export function ChatSection() {
   const numeroSanitizado = (num: string) => (num || "").replace(/\D/g, "");
   const etiquetasAplicadas = etiquetasWorkspace.filter(e => etiquetasAtendimento.includes(e.id));
 
+  const esconderAutomatico = !podeVerTudo && ehRevisional(wsId);
   const abas = [
-    { key: "automatico", label: "Automático", icon: "🤖", color: "var(--w-600)", count: contadoresAbas.automatico },
+    ...(esconderAutomatico ? [] : [{ key: "automatico", label: "Automático", icon: "🤖", color: "var(--w-600)", count: contadoresAbas.automatico }]),
     { key: "aguardando", label: "Aguardando", icon: "⏳", color: "#f59e0b", count: contadoresAbas.aguardando },
     { key: "abertos", label: "Abertos", icon: "💬", color: "var(--w-600)", count: contadoresAbas.abertos },
     { key: "finalizados", label: "Finalizados", icon: "✅", color: "var(--w-600)", count: contadoresAbas.finalizados },

@@ -131,6 +131,61 @@ function saudacaoUnica({ nomeIA = 'Júlia', empresa = '', saudacao = 'bom dia' }
   return `Olá, ${saudacao}! Me chamo ${nomeIA} e vou te auxiliar no seu atendimento${empresa ? ' aqui na *' + empresa + '*' : ''}. Hoje, qual tipo de financiamento você possui: veículo, imóvel ou empréstimo?`;
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// FUNIL QUE QUALIFICA (nicho.funil_qualifica, pedido do usuário em 14/12):
+//   1. apresenta e pergunta se é financiamento ou empréstimo
+//   2. empréstimo / não tem → DESQUALIFICADO e encerra (sem conversa)
+//   3. financiamento → Semi-Qualificado, explica a revisional e colhe, um por mensagem:
+//      tipo (se não disse), banco, parcela, valor total financiado, prazo → Qualificado → roleta
+//   Semi que parou de responder há 20 min → roleta (eventos.cjs).
+// ═══════════════════════════════════════════════════════════════════════
+function saudacaoQualifica({ nomeIA = 'Júlia', empresa = '', saudacao = 'bom dia' }) {
+  return `Olá, ${saudacao}! Me chamo ${nomeIA} e vou te auxiliar no seu atendimento${empresa ? ' aqui na *' + empresa + '*' : ''}. Me conta: hoje você tem um financiamento (veículo ou imóvel) ou um empréstimo?`;
+}
+
+const CAMPOS_DADOS = ['tipo', 'banco', 'parcela', 'valor_financiado', 'prazo'];
+const faltamDados = (f) => CAMPOS_DADOS.filter((k) => !String(f?.[k] || '').trim());
+
+async function passoDados({ apiKey, modelo = 'gpt-4.1', nomeIA = 'Júlia', empresa = '', funil, historico, texto }) {
+  const sistema = [
+    `Você é a ${nomeIA}${empresa ? ', da ' + empresa : ''}, escritório que REVISA financiamentos que a pessoa JÁ TEM (tira juros abusivos e baixa a parcela).`,
+    'O cliente já disse que tem financiamento. Agora você colhe os dados, UM POR MENSAGEM, nesta ordem, pulando o que já sabe:',
+    '  tipo (veículo, imóvel ou máquinas) → banco → valor da parcela → valor total financiado → prazo (em quantas parcelas/meses).',
+    'JEITO: como pessoa no WhatsApp, simpática, mensagens CURTAS (até ~15 palavras), uma pergunta por vez, no máximo 1 emoji, sem repetir o que ele disse, sem listas.',
+    'Se ele perguntar algo (preço, como funciona, se é golpe), responda em 1 frase tranquila (análise sem compromisso; valores quem passa é o especialista) e siga com a próxima pergunta.',
+    'NUNCA faça simulação, cálculo ou promessa de valor.',
+    ...(funil && funil.explicou && !funil.perguntou ? ['Você acabou de explicar o que é a revisional: esta mensagem começa com "Pra gente analisar o seu, " e já faz a 1ª pergunta.'] : []),
+    'Se ele não souber um dado, aceite ("nao_sabe" no campo) e siga para o próximo.',
+    'Se ele revelar que na verdade é EMPRÉSTIMO (pessoal, consignado, capital de giro…) marque "emprestimo": true. Se disser que o imóvel é Minha Casa Minha Vida, "mcmv": true.',
+    `O QUE JÁ SEI: ${JSON.stringify(funil || {})}`,
+    'Responda SÓ JSON: {"mensagem":"texto para o cliente (a próxima pergunta)","tipo":"veiculo|imovel|maquinas|","banco":"","parcela":"","valor_financiado":"","prazo":"","emprestimo":false,"mcmv":false}',
+    'Preencha nos campos o que o cliente informou nesta ou em mensagens anteriores (valores como ele escreveu).',
+  ].join('\n');
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 45000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: modelo, temperature: 0.4, response_format: { type: 'json_object' },
+        messages: [{ role: 'system', content: sistema }, ...(historico || []).slice(-14), { role: 'user', content: texto || '(sem texto)' }] }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j?.error?.message || 'OpenAI ' + r.status);
+    const o = JSON.parse(j.choices[0].message.content || '{}');
+    const limpa = (v) => String(v ?? '').trim().slice(0, 120);
+    return { mensagem: String(o.mensagem || '').trim(), tipo: ['veiculo', 'imovel', 'maquinas'].includes(o.tipo) ? o.tipo : '',
+      banco: limpa(o.banco), parcela: limpa(o.parcela), valor_financiado: limpa(o.valor_financiado), prazo: limpa(o.prazo),
+      emprestimo: o.emprestimo === true, mcmv: o.mcmv === true };
+  } finally { clearTimeout(t); }
+}
+
+/** Pergunta fixa do que falta (reserva, se a IA não escrever nada). */
+function perguntaDoQueFalta(f) {
+  const k = faltamDados(f)[0];
+  return ({ tipo: 'O seu financiamento é de veículo, imóvel ou máquinas?', banco: 'Pra gente analisar o seu: é com qual banco?', parcela: 'E qual o valor da parcela hoje?',
+    valor_financiado: 'Qual foi o valor total financiado?', prazo: 'E o financiamento é em quantas parcelas?' })[k] || '';
+}
+
 /** Classifica a resposta: veiculo | imovel | maquinas | emprestimo | nao_tem | indefinido. */
 async function classificarTipo({ apiKey, modelo = 'gpt-4.1-mini', pergunta, resposta }) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
@@ -147,6 +202,7 @@ async function classificarTipo({ apiKey, modelo = 'gpt-4.1-mini', pergunta, resp
             '- "veiculo": financiamento de carro, moto, caminhão, veículo;',
             '- "imovel": financiamento de casa, apartamento, terreno, imóvel (inclusive Minha Casa Minha Vida);',
             '- "maquinas": financiamento de máquinas, trator, equipamento;',
+            '- "financiamento": disse que é financiamento (ou "sim, tenho financiamento") sem dizer de quê;',
             '- "emprestimo": qualquer empréstimo (pessoal, consignado, INSS, CLT, servidor, crédito pessoal, capital de giro, empréstimo da empresa), cartão, cheque especial;',
             '- "nao_tem": disse claramente que não tem financiamento, quer fazer um novo, consórcio, ou não quer;',
             '- "indefinido": qualquer outra coisa (só cumprimento, pergunta, áudio, nome, resposta vaga).',
@@ -159,8 +215,26 @@ async function classificarTipo({ apiKey, modelo = 'gpt-4.1-mini', pergunta, resp
     const j = await r.json();
     if (!r.ok) throw new Error(j?.error?.message || 'OpenAI ' + r.status);
     const o = JSON.parse(j.choices[0].message.content || '{}');
-    return ['veiculo', 'imovel', 'maquinas', 'emprestimo', 'nao_tem'].includes(o.tipo) ? o.tipo : 'indefinido';
+    return ['veiculo', 'imovel', 'maquinas', 'financiamento', 'emprestimo', 'nao_tem'].includes(o.tipo) ? o.tipo : 'indefinido';
   } finally { clearTimeout(t); }
 }
 
-module.exports = { passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO, saudacaoUnica, classificarTipo };
+/** Resposta curta a dúvida/cumprimento antes de saber o tipo: responde e repete a pergunta. */
+async function responderAntesDoTipo({ apiKey, modelo = 'gpt-4.1-mini', nomeIA = 'Júlia', historico, texto }) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: modelo, temperature: 0.5,
+        messages: [{ role: 'system', content: `Você é a ${nomeIA}, de um escritório que revisa financiamentos que a pessoa já tem. Ainda não sabe se o cliente tem financiamento ou empréstimo. Escreva UMA mensagem curta de WhatsApp (até ~20 palavras): se ele perguntou algo, responda em meia frase (análise sem compromisso; valores quem passa é o especialista) e pergunte de novo, de outro jeito, se o contrato dele é financiamento (veículo ou imóvel) ou empréstimo. Sem listas, no máximo 1 emoji. Só o texto.` },
+          ...(historico || []).slice(-8), { role: 'user', content: texto || '(sem texto)' }] }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j?.error?.message || 'OpenAI ' + r.status);
+    return String(j.choices[0].message.content || '').trim();
+  } finally { clearTimeout(t); }
+}
+
+module.exports = { passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO, saudacaoUnica, classificarTipo,
+  saudacaoQualifica, passoDados, faltamDados, perguntaDoQueFalta, responderAntesDoTipo };

@@ -91,6 +91,7 @@ async function entregarDeManha(ctx) {
       const v = typeof row.variaveis === 'string' ? ler(row.variaveis) : row.variaveis || {};
       const s = ler(v.__revisional_ia);
       if (!s.noite || s.qualificado || s.encerrado) continue;
+      if (s.unico && s.etq_qualif !== 'semi') continue; // funil novo: sem saber se é financiamento, não vai à roleta
       const { data: at } = await db.from('atendimentos').select('id,numero,atendente,fila,bloqueado_ia,bloqueado_fluxo,bloqueado_typebot')
         .eq('workspace_id', row.workspace_id).eq('canal_id', row.canal_id).eq('numero', row.numero).neq('status', 'resolvido').order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (!at || (at.bloqueado_ia && at.bloqueado_fluxo && at.bloqueado_typebot)) continue;
@@ -153,7 +154,17 @@ async function roletaDaManha(ctx) {
   for (const c of pendentes) {
     const { data: ats } = await db.from('atendimentos').select('id,numero,atendente,fila,created_at,bloqueado_fluxo')
       .eq('workspace_id', c.ws).eq('canal_id', c.id).in('status', ['pendente', 'aberto', 'em_atendimento']).limit(2000);
-    const semVendedor = (ats || []).filter((a) => !(a.atendente && String(a.atendente).includes('@')));
+    // Só vai à roleta quem a IA já sabe que tem financiamento (Semi-Qualificado ou Qualificado) — pedido de 14/12.
+    const { data: etqQ } = await db.from('etiquetas').select('id').eq('workspace_id', c.ws).in('nome', ['Semi-Qualificado', 'Qualificado']);
+    const idsQ = new Set();
+    const semDono = (ats || []).filter((a) => !(a.atendente && String(a.atendente).includes('@')));
+    if (etqQ?.length && semDono.length) {
+      for (let i = 0; i < semDono.length; i += 200) {
+        const { data: rel } = await db.from('atendimento_etiquetas').select('atendimento_id').in('etiqueta_id', etqQ.map((e) => e.id)).in('atendimento_id', semDono.slice(i, i + 200).map((a) => a.id));
+        for (const r of rel || []) idsQ.add(r.atendimento_id);
+      }
+    }
+    const semVendedor = semDono.filter((a) => idsQ.has(a.id));
     const fila = fluxos.find((f) => f.ws === c.ws)?.fila || '';
     const conta = {};
     for (const a of semVendedor) {
@@ -168,6 +179,35 @@ async function roletaDaManha(ctx) {
       } catch (e) { console.error('[RevisionalIA 08h]', a.numero, e.message); }
     }
     console.log(`[RevisionalIA 08h] ${c.ws} canal ${c.id}: ${semVendedor.length} sem vendedor → roleta ${JSON.stringify(conta)}`);
+  }
+}
+
+// ── Semi-Qualificado parado: cliente não responde há 20 min → roleta (fora do horário: Aguardando) ──
+const SEMI_PARADO_MIN = 20;
+let ultimoSemi = 0;
+async function semiParado(ctx) {
+  if (Date.now() - ultimoSemi < 60000) return; ultimoSemi = Date.now();
+  const db = ctx.supabase;
+  const { fluxos } = await carregarTriagem(db);
+  if (!fluxos.length) return;
+  const { data: sess } = await db.from('fluxo_sessoes').select('id,workspace_id,numero,canal_id,fluxo_id,variaveis').in('fluxo_id', fluxos.map((f) => f.id)).eq('status', 'ativo')
+    .gte('updated_at', new Date(Date.now() - 2 * 86400000).toISOString()).limit(1000);
+  for (const row of sess || []) {
+    try {
+      const v = typeof row.variaveis === 'string' ? ler(row.variaveis) : row.variaveis || {};
+      const s = ler(v.__revisional_ia);
+      if (!s.unico || s.etq_qualif !== 'semi' || s.funil_ok || s.encerrado || s.qualificado) continue;
+      const { data: at } = await db.from('atendimentos').select('id,numero,atendente,fila,status,bloqueado_ia,bloqueado_fluxo')
+        .eq('workspace_id', row.workspace_id).eq('canal_id', row.canal_id).eq('numero', row.numero).neq('status', 'resolvido').order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (!at || at.bloqueado_fluxo || at.bloqueado_ia || (at.atendente && String(at.atendente).includes('@'))) continue;
+      const { data: msgs } = await db.from('mensagens').select('de,created_at').eq('workspace_id', row.workspace_id).eq('canal_id', row.canal_id).eq('numero', row.numero).order('created_at', { ascending: false }).limit(1);
+      const ult = msgs?.[0];
+      if (!ult || ult.de === 'cliente' || (Date.now() - Date.parse(ult.created_at)) / 60000 < SEMI_PARADO_MIN) continue;
+      const fila = fluxos.find((f) => f.id === Number(row.fluxo_id))?.fila || at.fila || '';
+      const vendedor = hor().expediente() ? await vendedorDaRoleta(ctx, row.workspace_id, fila) : null;
+      const { error } = await db.from('atendimentos').update({ bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, status: 'pendente', atendente: vendedor || null, ...(fila ? { fila } : {}) }).eq('id', at.id);
+      console.log(`[RevisionalIA semi] ${row.workspace_id} ${row.numero}: Semi parado ${SEMI_PARADO_MIN} min → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'}${error ? ' erro: ' + error.message : ''}`);
+    } catch (e) { console.error('[RevisionalIA semi]', row.numero, e.message); }
   }
 }
 
@@ -193,6 +233,7 @@ module.exports = async function eventosRevisionalIA(ctx) {
   try { if (ctx.supabase) await entregarDeManha(ctx); } catch (e) { console.error('[RevisionalIA expediente]', e.message); }
   try { if (ctx.supabase) await encerrarDesqualificados(ctx); } catch (e) { console.error('[RevisionalIA desq]', e.message); }
   try { if (ctx.supabase) await roletaDaManha(ctx); } catch (e) { console.error('[RevisionalIA 08h]', e.message); }
+  try { if (ctx.supabase) await semiParado(ctx); } catch (e) { console.error('[RevisionalIA semi]', e.message); }
   if (Date.now() - ultimo < 20000) return; ultimo = Date.now();
   const db = ctx.supabase; if (!db || typeof ctx.executarFluxo !== 'function') return;
 

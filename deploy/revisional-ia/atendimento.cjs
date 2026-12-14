@@ -354,12 +354,14 @@ module.exports = function criar({ ctx, log, previous }) {
     if (!s.pendentes.length) {
       if (!s.apresentou) {
         const sd = saudacao();
-        const a = nicho.so_triagem && nicho.funil_unico
+        const a = nicho.so_triagem && nicho.funil_qualifica
+          ? (() => { const p = require.resolve('./funil.cjs'); delete require.cache[p]; return require(p); })().saudacaoQualifica({ nomeIA: assistente.nome || 'Júlia', empresa: assistente.empresa || '', saudacao: saudacao() })
+          : nicho.so_triagem && nicho.funil_unico
           ? (() => { const p = require.resolve('./funil.cjs'); delete require.cache[p]; return require(p); })().saudacaoUnica({ nomeIA: assistente.nome || 'Júlia', empresa: assistente.empresa || '', saudacao: saudacao() })
           : nicho.so_triagem
           ? `Oi, ${sd}! 😊 Eu sou a ${assistente.nome || 'Júlia'}, assistente virtual${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Como posso te chamar?`
           : String(assistente.apresentacao || `Oi, ${sd}! 😊 Eu sou a ${assistente.nome || 'Júlia'}, assistente virtual${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra gente começar, me conta: ${nicho.sem_emprestimo ? 'você tem hoje algum financiamento de imóvel, de veículo, de máquinas ou capital de giro?' : 'você tem hoje algum financiamento de imóvel, de carro ou um empréstimo ativo?'}`);
-        await enviar(a); s.apresentou = true; if (nicho.so_triagem && nicho.funil_unico) s.unico = true; s.historico.push({ role: 'assistant', content: a }); await salvar();
+        await enviar(a); s.apresentou = true; if (nicho.so_triagem && (nicho.funil_unico || nicho.funil_qualifica)) s.unico = true; s.historico.push({ role: 'assistant', content: a }); await salvar();
       }
       return { aguardarInput: true };
     }
@@ -390,6 +392,109 @@ module.exports = function criar({ ctx, log, previous }) {
     //    Desqualificado: etiqueta e encerra. Qualificado: de dia vai para a roleta; de noite a Júlia
     //    segue sozinha (análise e proposta) com o que o funil colheu.
     // Click/Aprove: a Júlia não simula nem manda proposta. Depois do funil, quem segue é o especialista.
+    // ── Funil que QUALIFICA (nicho.funil_qualifica, Click/Aprove desde 14/12) ──
+    //    apresenta + "financiamento ou empréstimo?" → empréstimo/não tem: DESQUALIFICADO e encerra;
+    //    financiamento: Semi-Qualificado, explica a revisional e colhe tipo, banco, parcela, valor total e prazo
+    //    → Qualificado → roleta. Semi parado 20 min → roleta (eventos.cjs). Sem saber o tipo, não vai à roleta.
+    if (nicho.so_triagem && nicho.funil_qualifica && !s.funil_ok) {
+      const fu = (() => { const p = require.resolve('./funil.cjs'); delete require.cache[p]; return require(p); })();
+      s.unico = true;
+      if (/^\s*\[sistema\]/i.test(bruto)) { s.pendentes = []; await salvar(); return { aguardarInput: true }; }
+      const nomeIA = assistente.nome || 'Júlia', empresa = assistente.empresa || '';
+      const anexo = /\[(?:img|file):/i.test(bruto);
+      const textoIA = bruto.replace(/\[(?:img|file):[^\]\r\n]+\]/gi, '(mandou uma foto/arquivo)').slice(0, 1500);
+      s.funil = s.funil || {};
+      const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
+      const fimDesq = async (motivo) => {
+        const msg = 'Entendi! Aqui a gente trabalha só com revisão de financiamento, então não consigo te ajudar com esse caso. Obrigada pelo contato! 😊';
+        await enviar(msg);
+        s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+        s.etq_qualif = 'desq'; s.encerrado = true; s.desqualificado = motivo; s.pendentes = []; await salvar();
+        etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'desq', log);
+        etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, motivo === 'mcmv' ? 'mcmv' : 'sem_revisional', log);
+        await encerrarDesqualificado(ctx, meta, log);
+        log(meta.numero, 'funil qualifica: DESQUALIFICADO e encerrado: ' + motivo);
+        return { parar: true };
+      };
+      const qualificar = async () => {
+        const nome = s.funil.nome ? ', ' + s.funil.nome : '';
+        const msg = noite
+          ? `Perfeito${nome}, obrigada! 😊 Agora estamos fora do horário comercial, mas fica tranquilo: ${proximoDiaUtil()}, no primeiro horário, um especialista vai te chamar aqui pra seguir com a análise.`
+          : `Perfeito${nome}, obrigada pelas informações! Um especialista já vai continuar com você aqui mesmo. 😊`;
+        await enviar(msg);
+        s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+        s.etq_qualif = 'qualif'; s.funil_ok = true; s.contrato_ativo = true; s.pendentes = [];
+        const f0 = s.funil;
+        const resumo = [f0.tipo, f0.banco && 'banco ' + f0.banco, f0.parcela && 'parcela ' + f0.parcela, f0.valor_financiado && 'financiado ' + f0.valor_financiado, f0.prazo && 'prazo ' + f0.prazo, f0.doc && 'mandou documento'].filter(Boolean).join(' · ');
+        s.qualificado = { motivo: 'funil qualifica: qualificado' + (noite ? ' fora do horário' : ''), resumo, em: new Date().toISOString() };
+        await salvar();
+        etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'qualif', log);
+        const vendedor = await paraAguardando(ctx, meta, fila, noite);
+        log(meta.numero, `funil qualifica: QUALIFICADO → ${vendedor ? 'roleta: ' + vendedor : 'Aguardando'}: ${resumo}`);
+        return { parar: true };
+      };
+      s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }].slice(-40);
+      s.pendentes = [];
+
+      // FASE 1: ainda não sabe se é financiamento.
+      if (s.etq_qualif !== 'semi') {
+        let tipo = anexo ? 'financiamento' : 'indefinido';
+        if (!anexo) {
+          const ultima = [...s.historico].reverse().find((m) => m.role === 'assistant')?.content;
+          try { tipo = await fu.classificarTipo({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: s.apresentou ? ultima : null, resposta: textoIA }); }
+          catch (e) { log(meta.numero, 'funil qualifica: ' + e.message); return { aguardarInput: true }; }
+        }
+        if (tipo === 'emprestimo' || tipo === 'nao_tem') return fimDesq(tipo === 'emprestimo' ? 'empréstimo' : 'não tem financiamento');
+        if (tipo === 'indefinido') {
+          let msg;
+          if (!s.apresentou) msg = fu.saudacaoQualifica({ nomeIA, empresa, saudacao: saudacao() });
+          else {
+            s.reperguntas = (s.reperguntas || 0) + 1;
+            if (s.reperguntas > 3) { await salvar(); log(meta.numero, 'funil qualifica: sem resposta do tipo, Júlia aguarda'); return { aguardarInput: true }; }
+            try { msg = await fu.responderAntesDoTipo({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', nomeIA, historico: s.historico.slice(0, -1), texto: textoIA }); } catch (e) { log(meta.numero, 'funil qualifica: ' + e.message); }
+            if (!msg) msg = 'Me conta só uma coisinha: o seu contrato é de financiamento (veículo ou imóvel) ou empréstimo? 😊';
+          }
+          await enviar(msg); s.apresentou = true;
+          s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+          await salvar();
+          log(meta.numero, 'funil qualifica: pergunta do tipo');
+          return { aguardarInput: true };
+        }
+        // É financiamento: Semi-Qualificado + explicação da revisional.
+        s.apresentou = true; s.etq_qualif = 'semi'; s.semi_em = new Date().toISOString();
+        if (['veiculo', 'imovel', 'maquinas'].includes(tipo)) s.funil.tipo = tipo;
+        if (anexo) s.funil.doc = true;
+        etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'semi', log);
+        log(meta.numero, 'funil qualifica: Semi-Qualificado (' + tipo + ')');
+        for (const b of fu.EXPLICACAO) await enviar(b);
+        s.funil.explicou = true;
+        s.historico = [...s.historico, { role: 'assistant', content: fu.EXPLICACAO.join('\n\n') }].slice(-40);
+        await salvar();
+        if (anexo) return qualificar();
+      } else if (anexo) {
+        s.funil.doc = true;
+        return qualificar();
+      }
+
+      // FASE 2: colhe os dados, um por mensagem.
+      let r;
+      try { r = await fu.passoDados({ apiKey, modelo: assistente.modelo || 'gpt-4.1', nomeIA, empresa, funil: s.funil, historico: s.historico.slice(0, -1), texto: textoIA }); }
+      catch (e) { log(meta.numero, 'funil qualifica: ' + e.message); r = null; }
+      if (r) {
+        if (r.emprestimo) return fimDesq('empréstimo');
+        if (r.mcmv) return fimDesq('mcmv');
+        for (const k of ['tipo', 'banco', 'parcela', 'valor_financiado', 'prazo']) if (r[k]) s.funil[k] = r[k];
+      }
+      if (!fu.faltamDados(s.funil).length) return qualificar();
+      let msg = r?.mensagem || fu.perguntaDoQueFalta(s.funil);
+      // Logo depois da explicação, a pergunta abre com "Pra gente analisar o seu".
+      if (s.funil.explicou) s.funil.perguntou = true;
+      await enviar(msg);
+      s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+      await salvar();
+      log(meta.numero, 'funil qualifica: dados ' + JSON.stringify(s.funil));
+      return { aguardarInput: true };
+    }
     // ── Funil de UMA mensagem (nicho.funil_unico, Click/Aprove desde 11/12): saudação com "veículo, imóvel ou
     //    empréstimo?". Empréstimo / não tem → DESQUALIFICADO e encerra. O resto → consultora assume, sem mais perguntas.
     if (nicho.so_triagem && nicho.funil_unico && !s.funil_ok) {
