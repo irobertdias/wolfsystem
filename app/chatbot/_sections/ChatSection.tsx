@@ -306,7 +306,16 @@ function AudioPlayer({ src, isOwn }: { src: string; isOwn: boolean }) {
 export function ChatSection() {
   const { workspace, wsId, user } = useWorkspace();
   const { fixadas: conversasFixadas, alternar: alternarConversaFixada, carregadas: fixadasCarregadas } = useConversasFixadas(wsId, user?.email);
-  const { permissoes, isDono } = usePermissao();
+  const { permissoes, isDono, isSuperAdmin, perfil } = usePermissao();
+  // Revisional (todos os sistemas): só o ADM vê a aba Automático (a IA tratando o lead).
+  // Vendedor vê Aguardando e os seus Abertos. O ramo do workspace vem do banco (carregarVertical).
+  const [ehRev, setEhRev] = useState(false);
+  useEffect(() => {
+    if (!wsId) return;
+    setEhRev(ehRevisional(wsId));
+    carregarVertical(wsId).then(() => setEhRev(ehRevisional(wsId))).catch(() => {});
+  }, [wsId]);
+  const esconderAutomatico = ehRev && !(isDono || isSuperAdmin || perfil === "Administrador");
   // 📡 Trava de canais por usuário/grupo — controla quais conexões o user vê
   const {
     veTudoCanais,
@@ -2261,6 +2270,7 @@ export function ChatSection() {
   };
 
   const podeVerAtendimento = (a: Atendimento, aba: string): boolean => {
+    if (aba === "automatico" && esconderAutomatico) return false;
     // Quem tem chat_todos (dono/supervisor/permissão elevada) vê tudo, em qualquer aba
     if (podeVerTudo) {
       // Exceção: aba finalizados pra quem é dono/supervisor — toggle de "ver só os meus"
@@ -2280,8 +2290,6 @@ export function ChatSection() {
     // Antes, exigir atendente === meu email aqui significava que um lead sem atendente
     // (BOT ou vazio) NUNCA batia com ninguém — a aba inteira ficava invisível pra
     // qualquer atendente sem chat_todos, mesmo estando na fila certa.
-    // Revisional (Click/Aprove): vendedor não vê o que está com a IA (Automático) — só Aguardando e os seus.
-    if (aba === "automatico" && ehRevisional(wsId)) return false;
     if (aba === "automatico" || aba === "aguardando") return true;
 
     // "abertos"/"finalizados": aqui sim, "somente os meus".
@@ -3077,7 +3085,6 @@ export function ChatSection() {
   const numeroSanitizado = (num: string) => (num || "").replace(/\D/g, "");
   const etiquetasAplicadas = etiquetasWorkspace.filter(e => etiquetasAtendimento.includes(e.id));
 
-  const esconderAutomatico = !podeVerTudo && ehRevisional(wsId);
   const abas = [
     ...(esconderAutomatico ? [] : [{ key: "automatico", label: "Automático", icon: "🤖", color: "var(--w-600)", count: contadoresAbas.automatico }]),
     { key: "aguardando", label: "Aguardando", icon: "⏳", color: "#f59e0b", count: contadoresAbas.aguardando },
