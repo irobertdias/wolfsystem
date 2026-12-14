@@ -20,6 +20,8 @@ type Fila = { id: number; nome: string; equipe_id?: string | null };
 // 👥 Equipe (time/empresa) — usada pra filtrar o dashboard pela fila de cada equipe
 type Equipe = { id: string; nome: string };
 type UsuarioWs = { email: string; nome: string };
+// 🏷️ Etiquetas do workspace — filtro e gráfico "Por Etiqueta"
+type EtiquetaWs = { id: number; nome: string; cor?: string | null };
 
 type Periodo = "hoje" | "semana" | "mes" | "ano" | "todos" | "personalizado";
 
@@ -32,6 +34,9 @@ export function DashboardSection() {
   // 👥 Equipes ativas do workspace
   const [equipes, setEquipes] = useState<Equipe[]>([]);
   const [usuariosWs, setUsuariosWs] = useState<UsuarioWs[]>([]);
+  const [etiquetas, setEtiquetas] = useState<EtiquetaWs[]>([]);
+  // atendimento_id → ids das etiquetas dele
+  const [etqPorAtendimento, setEtqPorAtendimento] = useState<Record<number, number[]>>({});
   // 🔒 Atendente vê só os números dele; supervisor/admin vê tudo.
   const { isDono, isSuperAdmin, perfil, permissoes, userEmail } = usePermissao();
   const meuNome = usuariosWs.find((u) => (u.email || "").toLowerCase() === (userEmail || "").toLowerCase())?.nome || "";
@@ -47,6 +52,8 @@ export function DashboardSection() {
   const [equipeFiltro, setEquipeFiltro] = useState<string>("todas");
   const [filaFiltro, setFilaFiltro] = useState<string>("todas");
   const [atendenteFiltro, setAtendenteFiltro] = useState<string>("todos");
+  // 🏷️ "todas" | "sem" (sem etiqueta) | id da etiqueta
+  const [etiquetaFiltro, setEtiquetaFiltro] = useState<string>("todas");
 
   const hojeStr = new Date().toISOString().slice(0, 10);
   const trintaDiasAtrasStr = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -83,14 +90,42 @@ export function DashboardSection() {
         return lista;
       };
 
-      const [listaAtendimentos, resCx, resFi, resEq, resUs] = await Promise.all([
+      // 🏷️ etiquetas de cada atendimento, em lotes (paginando dentro do lote pelo limite de 1000 linhas)
+      const fetchEtiquetasDos = async (ids: number[]): Promise<Record<number, number[]>> => {
+        const mapa: Record<number, number[]> = {};
+        const LOTE = 300;
+        const lotes: number[][] = [];
+        for (let i = 0; i < ids.length; i += LOTE) lotes.push(ids.slice(i, i + LOTE));
+        await Promise.all(lotes.map(async (lote) => {
+          let off = 0;
+          while (true) {
+            const { data, error } = await supabase
+              .from("atendimento_etiquetas")
+              .select("atendimento_id, etiqueta_id")
+              .in("atendimento_id", lote)
+              .range(off, off + 999);
+            if (error || !data || data.length === 0) break;
+            data.forEach((r: { atendimento_id: number; etiqueta_id: number }) => {
+              (mapa[r.atendimento_id] ||= []).push(r.etiqueta_id);
+            });
+            if (data.length < 1000) break;
+            off += 1000;
+          }
+        }));
+        return mapa;
+      };
+
+      const [listaAtendimentos, resCx, resFi, resEq, resUs, resEtq] = await Promise.all([
         fetchAtendimentosPaginado(),
         supabase.from("conexoes").select("id, nome, tipo").eq("workspace_id", wsId),
         // 👥 traz equipe_id pra mapear fila → equipe (filtro de equipe)
         supabase.from("filas").select("id, nome, equipe_id").eq("workspace_id", wsId).order("nome", { ascending: true }),
         supabase.from("equipes").select("id, nome").eq("workspace_id", wsId).eq("ativo", true).order("nome", { ascending: true }),
         supabase.from("usuarios_workspace").select("email, nome").eq("workspace_id", wsId),
+        supabase.from("etiquetas").select("id, nome, cor").eq("workspace_id", wsId).order("nome", { ascending: true }),
       ]);
+      setEtqPorAtendimento(await fetchEtiquetasDos(listaAtendimentos.map((a) => a.id)));
+      setEtiquetas((resEtq.data as EtiquetaWs[]) || []);
       setAtendimentos(listaAtendimentos);
       setCanais((resCx.data as Canal[]) || []);
       setFilas((resFi.data as Fila[]) || []);
@@ -171,9 +206,29 @@ export function DashboardSection() {
       if (equipeFiltro !== "todas" && (filaParaEquipe[a.fila || ""] || "") !== equipeFiltro) return false;
       if (filaFiltro !== "todas" && (a.fila || "") !== filaFiltro) return false;
       if (atendenteFiltro !== "todos" && (a.atendente || "") !== atendenteFiltro) return false;
+      if (etiquetaFiltro !== "todas") {
+        const ids = etqPorAtendimento[a.id] || [];
+        if (etiquetaFiltro === "sem" ? ids.length > 0 : !ids.includes(Number(etiquetaFiltro))) return false;
+      }
       return true;
     });
-  }, [atendimentos, dataInicio, dataFim, canalFiltro, equipeFiltro, filaParaEquipe, filaFiltro, atendenteFiltro]);
+  }, [atendimentos, dataInicio, dataFim, canalFiltro, equipeFiltro, filaParaEquipe, filaFiltro, atendenteFiltro, etiquetaFiltro, etqPorAtendimento]);
+
+  // 🏷️ Contagem por etiqueta (um lead com 2 etiquetas conta nas 2)
+  const porEtiqueta = useMemo(() => {
+    const map: Record<string, number> = {};
+    atendimentosFiltrados.forEach(a => {
+      const ids = etqPorAtendimento[a.id] || [];
+      if (ids.length === 0) map["sem"] = (map["sem"] || 0) + 1;
+      new Set(ids).forEach(id => { map[String(id)] = (map[String(id)] || 0) + 1; });
+    });
+    return Object.entries(map)
+      .map(([id, count]) => {
+        const e = etiquetas.find(x => String(x.id) === id);
+        return { id, count, nome: id === "sem" ? "— Sem etiqueta —" : e?.nome || `Etiqueta ${id}`, cor: id === "sem" ? "#94A3B8" : e?.cor || "#14B8A6" };
+      })
+      .sort((a, b) => (a.id === "sem" ? 1 : b.id === "sem" ? -1 : b.count - a.count));
+  }, [atendimentosFiltrados, etqPorAtendimento, etiquetas]);
 
   type AbaCalc = "automatico" | "aguardando" | "abertos" | "finalizados";
   const classificarAtendimento = (a: Atendimento): AbaCalc => {
@@ -300,7 +355,7 @@ export function DashboardSection() {
       .sort((a, b) => b.total - a.total);
   }, [atendimentosFiltrados, usuariosWs]);
 
-  const temFiltroAtivo = periodo !== "todos" || canalFiltro !== "todos" || equipeFiltro !== "todas" || filaFiltro !== "todas" || atendenteFiltro !== "todos";
+  const temFiltroAtivo = periodo !== "todos" || canalFiltro !== "todos" || equipeFiltro !== "todas" || filaFiltro !== "todas" || atendenteFiltro !== "todos" || etiquetaFiltro !== "todas";
 
   const labelPeriodo = (() => {
     const map: Record<Periodo, string> = {
@@ -479,8 +534,16 @@ export function DashboardSection() {
                 {usuariosWs.map((u, i) => <option key={u.email + i} value={u.email}>{u.nome || u.email.split("@")[0]}</option>)}
               </select>
             </div>
+            <div style={{ flex: "1 1 200px", minWidth: 180 }}>
+              <p style={{ color: "#64748B", fontSize: 11, fontWeight: 700, margin: "0 0 6px" }}>Etiqueta</p>
+              <select value={etiquetaFiltro} onChange={e => setEtiquetaFiltro(e.target.value)} style={selectStyle}>
+                <option value="todas">Todas as etiquetas</option>
+                <option value="sem">Sem etiqueta</option>
+                {etiquetas.map(et => <option key={et.id} value={String(et.id)}>{et.nome}</option>)}
+              </select>
+            </div>
             {temFiltroAtivo && (
-              <button onClick={() => { setPeriodo("todos"); setCanalFiltro("todos"); setEquipeFiltro("todas"); setFilaFiltro("todas"); setAtendenteFiltro("todos"); }}
+              <button onClick={() => { setPeriodo("todos"); setCanalFiltro("todos"); setEquipeFiltro("todas"); setFilaFiltro("todas"); setAtendenteFiltro("todos"); setEtiquetaFiltro("todas"); }}
                 style={{
                   background: "#FEF2F2", color: "#B91C1C", border: "none", borderRadius: 10,
                   padding: "10px 18px", fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap",
@@ -588,6 +651,44 @@ export function DashboardSection() {
           <p style={{ color: "#94A3B8", fontSize: 11, margin: "8px 0 0", textAlign: "center" }}>
             Passe o mouse sobre as barras pra ver detalhes
           </p>
+        </div>
+
+        {/* ═══ POR ETIQUETA ═══ */}
+        <div style={{ ...cardStyle, padding: 22 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
+            <p style={{ color: "#0F172A", fontSize: 14, margin: 0, fontWeight: 700 }}>Por Etiqueta</p>
+            <span style={{ color: "#94A3B8", fontSize: 11 }}>Clique numa etiqueta pra filtrar o dashboard</span>
+          </div>
+          {porEtiqueta.length === 0 ? (
+            <p style={{ color: "#94A3B8", fontSize: 12, margin: 0 }}>Nenhum atendimento no período.</p>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", columnGap: 28 }}>
+              {porEtiqueta.map((et) => {
+                const max = Math.max(...porEtiqueta.map(x => x.count), 1);
+                const pct = (et.count / max) * 100;
+                const pctTotal = atendimentosFiltrados.length ? Math.round((et.count / atendimentosFiltrados.length) * 100) : 0;
+                const ativo = etiquetaFiltro === et.id;
+                return (
+                  <div key={et.id} onClick={() => setEtiquetaFiltro(ativo ? "todas" : et.id)}
+                    title={ativo ? "Tirar filtro" : `Filtrar por ${et.nome}`}
+                    style={{ marginBottom: 14, cursor: "pointer", padding: "6px 8px", borderRadius: 10, background: ativo ? `${et.cor}14` : "transparent" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, gap: 8, alignItems: "center" }}>
+                      <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                        <span style={{ width: 10, height: 10, borderRadius: 3, background: et.cor, flexShrink: 0 }} />
+                        <span style={{ color: "#334155", fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: ativo ? 700 : 500 }}>{et.nome}</span>
+                      </span>
+                      <span style={{ fontSize: 14, fontWeight: 700, flexShrink: 0, color: "#0F172A" }}>
+                        {et.count} <span style={{ color: "#94A3B8", fontSize: 11, fontWeight: 600 }}>({pctTotal}%)</span>
+                      </span>
+                    </div>
+                    <div style={{ height: 8, background: "#F1F5F4", borderRadius: 4, overflow: "hidden" }}>
+                      <div style={{ width: `${pct}%`, height: "100%", background: et.cor, transition: "width 0.3s", borderRadius: 4 }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* ═══ BREAKDOWNS — Canal e Fila ═══ */}
