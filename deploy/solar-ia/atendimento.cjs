@@ -192,6 +192,27 @@ async function encaminharDocumentos(ctx, meta, s, bruto, nomeContato, log) {
   return nomes.length;
 }
 
+const NOME_UF = { AC: 'Acre', AL: 'Alagoas', AP: 'Amapá', AM: 'Amazonas', BA: 'Bahia', CE: 'Ceará', DF: 'Distrito Federal', ES: 'Espírito Santo', GO: 'Goiás', MA: 'Maranhão', MT: 'Mato Grosso', MS: 'Mato Grosso do Sul', MG: 'Minas Gerais', PA: 'Pará', PB: 'Paraíba', PR: 'Paraná', PE: 'Pernambuco', PI: 'Piauí', RJ: 'Rio de Janeiro', RN: 'Rio Grande do Norte', RS: 'Rio Grande do Sul', RO: 'Rondônia', RR: 'Roraima', SC: 'Santa Catarina', SP: 'São Paulo', SE: 'Sergipe', TO: 'Tocantins' };
+
+/** Cidade e UF que o cliente informou ({cidade, uf} vazios se não disse). */
+async function extrairLocal({ apiKey, modelo = 'gpt-4.1-mini', pergunta, texto }) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: modelo, temperature: 0, response_format: { type: 'json_object' },
+        messages: [{ role: 'system', content: 'Extraia a cidade e o estado (UF de 2 letras) onde o cliente mora/quer instalar energia solar, a partir da resposta dele. Se ele disse só a cidade e ela é inequívoca no Brasil (ex.: Goiânia, Anápolis, Uberlândia, Brasília), deduza a UF. Se a cidade existe em mais de um estado e ele não disse o estado, deixe uf vazia. Se ele não informou local nenhum, deixe tudo vazio. Responda SÓ JSON {"cidade":"","uf":""}.' },
+          { role: 'user', content: `Pergunta feita: ${pergunta || '(nenhuma)'}\nResposta do cliente: ${texto}` }] }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j?.error?.message || 'OpenAI ' + r.status);
+    const o = JSON.parse(j.choices[0].message.content || '{}');
+    const uf = String(o.uf || '').trim().toUpperCase();
+    return { cidade: String(o.cidade || '').trim().slice(0, 80), uf: NOME_UF[uf] ? uf : '' };
+  } finally { clearTimeout(t); }
+}
+
 module.exports = function criar({ ctx, log, previous }) {
   const processar = async function processar(f, no, vars, texto, input, enviar, meta) {
     // NUMEROS-INTERNOS: quem recebe os avisos da empresa não é cliente; a Ana não responde.
@@ -210,9 +231,12 @@ module.exports = function criar({ ctx, log, previous }) {
     // ETIQUETAS-SOLAR: cliente falou → Respondendo
     if (novo) require(path.join(__dirname, 'etiquetas.cjs')).marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'respondendo', log);
     if (novo) s.pendentes = [...s.pendentes, novo].slice(-15);
+    // SO-UF (Prime, 14/12): a 1ª pergunta é cidade e estado; fora do estado atendido → avisa e encerra.
+    const soUF = String(nicho.so_uf || '').trim().toUpperCase();
+    const saudacaoLocal = () => `Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra começar, de qual *cidade e estado* você está falando?`;
     if (!s.pendentes.length) {
       if (!s.apresentou) {
-        const a = String(assistente.apresentacao || `Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Vou te mostrar quanto você pode economizar com energia solar. Me manda uma *foto da sua conta de luz*? Com ela eu calculo na hora o sistema ideal pra você.`);
+        const a = soUF ? saudacaoLocal() : String(assistente.apresentacao || `Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Vou te mostrar quanto você pode economizar com energia solar. Me manda uma *foto da sua conta de luz*? Com ela eu calculo na hora o sistema ideal pra você.`);
         await enviar(a); s.apresentou = true; s.historico.push({ role: 'assistant', content: a }); await salvar();
       }
       return { aguardarInput: true };
@@ -220,7 +244,55 @@ module.exports = function criar({ ctx, log, previous }) {
     await salvar();
     if (!apiKey) { log(meta.numero, 'sem chave OpenAI no bloco Assistente'); return { aguardarInput: true }; }
 
-    const bruto = s.pendentes.join('\n');
+    let bruto = s.pendentes.join('\n');
+    // Conversa que já estava andando antes da regra (proposta/aceite): não interrompe.
+    if (soUF && !s.local_ok && (s.proposta || s.aceita)) s.local_ok = true;
+    if (soUF && !s.local_ok && !/^\s*\[sistema\]/i.test(bruto)) {
+      const textoLocal = bruto.replace(/\[(?:img|image|file|document|doc|audio|ptt):[^\]\r\n]+\]/gi, ' ').trim();
+      let loc = { cidade: '', uf: '' };
+      if (s.conta?.uf && NOME_UF[String(s.conta.uf).toUpperCase()]) loc = { cidade: s.conta.cidade || '', uf: String(s.conta.uf).toUpperCase() };
+      else if (textoLocal) {
+        try { loc = await extrairLocal({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: [...s.historico].reverse().find((m) => m.role === 'assistant')?.content, texto: textoLocal }); }
+        catch (e) { log(meta.numero, 'local: ' + e.message); }
+      }
+      s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }].slice(-40);
+      s.pendentes = [];
+      if (loc.uf && !loc.cidade && s.cidade_sem_uf) loc.cidade = s.cidade_sem_uf;
+      if (loc.uf && loc.uf !== soUF) {
+        const msg = `Poxa, obrigada pelo contato! 🙏 No momento a ${assistente.empresa || 'nossa empresa'} atende só clientes de ${NOME_UF[soUF] || soUF}, então não conseguimos atender ${loc.cidade ? loc.cidade + '/' : ''}${loc.uf}. Desejamos tudo de bom! ☀️`;
+        await enviar(msg);
+        s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+        s.encerrado = true; s.fora_da_area = `${loc.cidade || '?'}/${loc.uf}`; await salvar();
+        try { await require(path.join(__dirname, '../universal-v1/finalizar-conversa.cjs')).finalizarConversa(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero); } catch (e) { log(meta.numero, 'finalizar: ' + e.message); }
+        try {
+          await ctx.supabase.from('atendimentos').update({ status: 'resolvido', bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, atendente_finalizou: 'BOT' })
+            .eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).neq('status', 'resolvido');
+        } catch (e) { log(meta.numero, 'encerrar: ' + e.message); }
+        log(meta.numero, `fora da área (${s.fora_da_area}) → encerrado`);
+        return { parar: true };
+      }
+      if (loc.uf === soUF) {
+        s.local_ok = true; s.conta = { ...(s.conta || {}), uf: soUF, ...(loc.cidade ? { cidade: loc.cidade } : {}) };
+        log(meta.numero, `local ok: ${loc.cidade || '?'}/${soUF}`);
+        // Segue para a conversa normal com a mesma mensagem (a Ana já sabe a cidade).
+        // A conta de luz/mensagens mandadas antes da cidade voltam junto.
+        s.historico = s.historico.slice(0, -1); bruto = [s.espera, bruto].filter(Boolean).join('\n'); s.pendentes = [bruto]; delete s.espera;
+        await salvar();
+      } else {
+        s.espera = [s.espera, bruto].filter(Boolean).join('\n').slice(-3000);
+        s.perguntas_local = (s.perguntas_local || 0) + 1;
+        if (loc.cidade) s.cidade_sem_uf = loc.cidade;
+        const msg = !s.apresentou ? saudacaoLocal()
+          : loc.cidade ? `E ${loc.cidade} fica em qual estado? 😊`
+          : s.perguntas_local <= 1 ? 'Antes de tudo, me conta: de qual *cidade e estado* você está falando? 😊'
+          : 'Só preciso saber a sua *cidade e estado* pra seguir, tá? ☀️';
+        await enviar(msg); s.apresentou = true;
+        s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+        await salvar();
+        log(meta.numero, 'pergunta cidade/estado');
+        return { aguardarInput: true };
+      }
+    }
     try {
       let entrada = bruto, imagens = [];
       try { const m = await require('../claro-prime-v2/midia.cjs').preparar(bruto, { dir: ctx.AUDIOS_DIR, apiKey }); entrada = m.texto || bruto; imagens = m.imagens || []; } catch (e) { log(meta.numero, 'mídia: ' + e.message); }
