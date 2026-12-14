@@ -399,8 +399,22 @@ module.exports = function criar({ ctx, log, previous }) {
     if (nicho.so_triagem && nicho.funil_qualifica && !s.funil_ok) {
       const fu = (() => { const p = require.resolve('./funil.cjs'); delete require.cache[p]; return require(p); })();
       s.unico = true;
-      if (/^\s*\[sistema\]/i.test(bruto)) { s.pendentes = []; await salvar(); return { aguardarInput: true }; }
       const nomeIA = assistente.nome || 'Júlia', empresa = assistente.empresa || '';
+      if (/^\s*\[sistema\]/i.test(bruto)) {
+        // Follow-up (eventos.cjs) para quem ainda não respondeu se é financiamento ou empréstimo.
+        const lemb = bruto.match(/LEMBRETE (\d+) de (\d+)/i);
+        s.pendentes = [];
+        if (lemb && s.etq_qualif !== 'semi' && !s.encerrado) {
+          let msg = '';
+          try { msg = await fu.lembreteTipo({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', nomeIA, historico: s.historico, n: Number(lemb[1]), total: Number(lemb[2]) }); } catch (e) { log(meta.numero, 'funil qualifica lembrete: ' + e.message); }
+          if (!msg) msg = 'Oi! Conseguiu ver minha mensagem? 😊 O seu contrato é de financiamento (veículo ou imóvel) ou empréstimo?';
+          await enviar(msg);
+          s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+          log(meta.numero, `funil qualifica: follow-up ${lemb[1]}/${lemb[2]}`);
+        }
+        await salvar();
+        return { aguardarInput: true };
+      }
       const anexo = /\[(?:img|file):/i.test(bruto);
       const textoIA = bruto.replace(/\[(?:img|file):[^\]\r\n]+\]/gi, '(mandou uma foto/arquivo)').slice(0, 1500);
       s.funil = s.funil || {};

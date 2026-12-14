@@ -325,8 +325,12 @@ async function lembretes(ctx) {
     try {
       const v = typeof row.variaveis === 'string' ? ler(row.variaveis) : row.variaveis || {};
       const s = ler(v.__revisional_ia);
-      if (s.encerrado || s.qualificado || !s.apresentou || s.unico) continue; // funil de 1 mensagem: sem lembrete
-      const ehTriagem = idsTriagem.has(Number(row.fluxo_id));
+      if (s.encerrado || s.qualificado || s.funil_ok || !s.apresentou) continue;
+      // Funil que qualifica (14/12): follow-up para quem ainda não disse se é financiamento ou empréstimo,
+      // o dia todo (8h–22h). O Semi parado vai à roleta em 20 min (semiParado), sem lembrete.
+      const funilNovo = !!s.unico;
+      if (funilNovo && s.etq_qualif === 'semi') continue;
+      const ehTriagem = !funilNovo && idsTriagem.has(Number(row.fluxo_id));
       if (ehTriagem && expedienteAgora) continue;
       const PASSOS = ehTriagem ? LEMB_TRIAGEM_MIN : LEMB_MIN, INTERVALO = ehTriagem ? 480 : LEMB_INTERVALO_MIN;
       const { data: at } = await db.from('atendimentos').select('id,numero,canal_id,atendente,status,fila,bloqueado_fluxo,bloqueado_ia,nome')

@@ -236,5 +236,22 @@ async function responderAntesDoTipo({ apiKey, modelo = 'gpt-4.1-mini', nomeIA = 
   } finally { clearTimeout(t); }
 }
 
-module.exports = { passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO, saudacaoUnica, classificarTipo,
+/** Follow-up de quem não respondeu se é financiamento ou empréstimo. */
+async function lembreteTipo({ apiKey, modelo = 'gpt-4.1-mini', nomeIA = 'Júlia', historico, n = 1, total = 4 }) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: modelo, temperature: 0.7,
+        messages: [{ role: 'system', content: `Você é a ${nomeIA}, de um escritório que revisa financiamentos (baixa juros abusivos e a parcela). O cliente não respondeu se o contrato dele é financiamento (veículo ou imóvel) ou empréstimo. Este é o lembrete ${n} de ${total}. Escreva UMA mensagem curta de WhatsApp (até ~20 palavras), simpática e natural, retomando essa pergunta de um jeito diferente das mensagens anteriores (não copie nenhuma). Sem pressionar, sem listas, no máximo 1 emoji.${n >= total ? ' É o último: diga também que fica à disposição quando ele quiser.' : ''} Só o texto.` },
+          ...(historico || []).slice(-8)] }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j?.error?.message || 'OpenAI ' + r.status);
+    return String(j.choices[0].message.content || '').trim();
+  } finally { clearTimeout(t); }
+}
+
+module.exports = { lembreteTipo, passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO, saudacaoUnica, classificarTipo,
   saudacaoQualifica, passoDados, faltamDados, perguntaDoQueFalta, responderAntesDoTipo };
