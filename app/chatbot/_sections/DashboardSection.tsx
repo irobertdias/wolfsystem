@@ -230,6 +230,50 @@ export function DashboardSection() {
       .sort((a, b) => (a.id === "sem" ? 1 : b.id === "sem" ? -1 : b.count - a.count));
   }, [atendimentosFiltrados, etqPorAtendimento, etiquetas]);
 
+  // 💰 Custo por lead: gasto no Meta digitado pelo usuário (salvo no navegador por workspace + período)
+  const chaveGasto = `wolf_dash_gasto_${wsId}_${periodo}${periodo === "personalizado" ? `_${dataCustomInicio}_${dataCustomFim}` : ""}`;
+  const chaveEtqQualif = `wolf_dash_etq_qualif_${wsId}`;
+  const [gastoTxt, setGastoTxt] = useState("");
+  const [etqQualifSel, setEtqQualifSel] = useState<string>("");
+  useEffect(() => {
+    if (typeof window === "undefined" || !wsId) return;
+    setGastoTxt(localStorage.getItem(chaveGasto) || "");
+  }, [chaveGasto, wsId]);
+  useEffect(() => {
+    if (typeof window === "undefined" || !wsId) return;
+    setEtqQualifSel(localStorage.getItem(chaveEtqQualif) || "");
+  }, [chaveEtqQualif, wsId]);
+  const salvarGasto = (v: string) => {
+    setGastoTxt(v);
+    try { if (v.trim()) localStorage.setItem(chaveGasto, v); else localStorage.removeItem(chaveGasto); } catch { /* ignore */ }
+  };
+  const salvarEtqQualif = (v: string) => {
+    setEtqQualifSel(v);
+    try { localStorage.setItem(chaveEtqQualif, v); } catch { /* ignore */ }
+  };
+  // Etiqueta que conta como qualificado: a escolhida, ou a que se chama "Qualificado"
+  const etqQualifId = useMemo(() => {
+    if (etqQualifSel && etiquetas.some(e => String(e.id) === etqQualifSel)) return etqQualifSel;
+    const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+    const exata = etiquetas.find(e => norm(e.nome).replace(/[^a-z ]/g, "").trim() === "qualificado");
+    if (exata) return String(exata.id);
+    const parecida = etiquetas.find(e => { const n = norm(e.nome); return n.includes("qualificad") && !n.includes("desqualif") && !n.includes("semi") && !n.includes("nao "); });
+    return parecida ? String(parecida.id) : "";
+  }, [etqQualifSel, etiquetas]);
+  const gastoNum = useMemo(() => {
+    const limpo = gastoTxt.replace(/[^\d,.]/g, "");
+    // aceita 1.234,56 e 1234.56
+    const n = limpo.includes(",") ? Number(limpo.replace(/\./g, "").replace(",", ".")) : Number(limpo);
+    return isFinite(n) && n > 0 ? n : 0;
+  }, [gastoTxt]);
+  const totalLeads = atendimentosFiltrados.length;
+  const totalQualif = useMemo(() => {
+    if (!etqQualifId) return 0;
+    const id = Number(etqQualifId);
+    return atendimentosFiltrados.filter(a => (etqPorAtendimento[a.id] || []).includes(id)).length;
+  }, [atendimentosFiltrados, etqPorAtendimento, etqQualifId]);
+  const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
   type AbaCalc = "automatico" | "aguardando" | "abertos" | "finalizados";
   const classificarAtendimento = (a: Atendimento): AbaCalc => {
     if (a.status === "resolvido") return "finalizados";
@@ -584,6 +628,39 @@ export function DashboardSection() {
               <p style={{ color: card.color, fontSize: 34, fontWeight: 800, margin: 0, letterSpacing: -1 }}>{card.value}</p>
             </div>
           ))}
+        </div>
+
+        {/* ═══ CUSTO POR LEAD ═══ */}
+        <div style={{ ...cardStyle, padding: 22 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
+            <p style={{ color: "#0F172A", fontSize: 14, margin: 0, fontWeight: 700 }}>💰 Custo por lead ({labelPeriodo})</p>
+            <span style={{ color: "#94A3B8", fontSize: 11 }}>Digite quanto gastou no Meta neste período. Use os filtros (canal, etiqueta…) pra ver só a campanha.</span>
+          </div>
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "stretch" }}>
+            <div style={{ flex: "1 1 220px", display: "flex", flexDirection: "column", gap: 10 }}>
+              <label style={{ fontSize: 11, fontWeight: 700, color: "#64748B" }}>Valor gasto no Meta (R$)</label>
+              <input value={gastoTxt} onChange={(e) => salvarGasto(e.target.value)} inputMode="decimal" placeholder="Ex.: 450,00"
+                style={{ border: "1px solid #CBD5E1", borderRadius: 10, padding: "10px 12px", fontSize: 15, fontWeight: 700, color: "#0F172A", outline: "none" }} />
+              <label style={{ fontSize: 11, fontWeight: 700, color: "#64748B" }}>Etiqueta que conta como qualificado</label>
+              <select value={etqQualifId} onChange={(e) => salvarEtqQualif(e.target.value)}
+                style={{ border: "1px solid #CBD5E1", borderRadius: 10, padding: "9px 10px", fontSize: 13, color: "#0F172A", background: "#fff" }}>
+                <option value="">— Escolha a etiqueta —</option>
+                {etiquetas.map(et => <option key={et.id} value={String(et.id)}>{et.nome}</option>)}
+              </select>
+            </div>
+            {[
+              { label: "Leads no período", valor: String(totalLeads), sub: "atendimentos com os filtros atuais", cor: "#0F766E" },
+              { label: "Custo por lead", valor: gastoNum && totalLeads ? brl(gastoNum / totalLeads) : "—", sub: gastoNum ? `${brl(gastoNum)} ÷ ${totalLeads} leads` : "digite o valor gasto", cor: "#2563EB" },
+              { label: "Qualificados", valor: etqQualifId ? String(totalQualif) : "—", sub: etqQualifId ? (totalLeads ? `${Math.round((totalQualif / totalLeads) * 100)}% dos leads` : "0% dos leads") : "escolha a etiqueta", cor: "#059669" },
+              { label: "Custo por qualificado", valor: gastoNum && totalQualif ? brl(gastoNum / totalQualif) : "—", sub: gastoNum && etqQualifId ? (totalQualif ? `${brl(gastoNum)} ÷ ${totalQualif} qualificados` : "nenhum qualificado ainda") : "precisa do valor e da etiqueta", cor: "#BE185D" },
+            ].map(c => (
+              <div key={c.label} style={{ flex: "1 1 170px", border: "1px solid #E6ECEA", borderRadius: 12, padding: 16 }}>
+                <p style={{ color: "#64748B", fontSize: 12, margin: 0, fontWeight: 600 }}>{c.label}</p>
+                <p style={{ color: c.cor, fontSize: 28, fontWeight: 800, margin: "6px 0 2px", letterSpacing: -0.5 }}>{c.valor}</p>
+                <p style={{ color: "#94A3B8", fontSize: 11, margin: 0 }}>{c.sub}</p>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* ═══ GRÁFICO DE DESEMPENHO ═══ */}
