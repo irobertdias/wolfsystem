@@ -8,21 +8,24 @@ import { supabase } from "../lib/supabase";
 export default function VigiaSessao() {
   useEffect(() => {
     let saindo = false;
-    const sair = async () => {
+    const sair = async (aviso: boolean) => {
       if (saindo) return;
       saindo = true;
       try { sessionStorage.removeItem("wolf_sessao_validada"); } catch {}
       await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
       await fetch("/api/session", { method: "DELETE" }).catch(() => undefined);
-      window.location.href = "/login?sessao=encerrada";
+      window.location.href = aviso ? "/login?sessao=encerrada" : "/login";
     };
     const conferir = async () => {
       if (saindo || document.visibilityState === "hidden") return;
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return; // saiu por conta própria: a tela de sair já redireciona
+      // Sem sessão (a renovação foi recusada pelo servidor): volta pro login.
+      if (!session) { await sair(false); return; }
       const { error } = await supabase.auth.getUser();
-      const status = (error as { status?: number } | null)?.status;
-      if (error && (status === 401 || status === 403)) await sair();
+      if (!error) return;
+      // Sessão encerrada no servidor chega como AuthSessionMissingError (400) ou 401/403.
+      const status = (error as { status?: number }).status;
+      if (error.name === "AuthSessionMissingError" || status === 401 || status === 403) await sair(true);
     };
     const intervalo = setInterval(conferir, 60_000);
     const aoVoltar = () => { if (document.visibilityState === "visible") conferir(); };
