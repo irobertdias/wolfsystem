@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../lib/supabase";
+import VigiaSessao from "../components/VigiaSessao";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 👤 /meu-perfil — Tela do próprio usuário pra editar seu cadastro
@@ -246,13 +247,8 @@ export default function MeuPerfilPage() {
       setNovaSenha("");
       setConfirmaSenha("");
 
-      alert("Perfil atualizado!");
-
-      // Se trocou senha, faz logout pra forçar novo login com a senha nova
-      if (novaSenha) {
-        await supabase.auth.signOut();
-        router.push("/login");
-      }
+      // Senha trocada: este login continua; os outros aparelhos são desconectados pelo servidor
+      alert(novaSenha ? "Senha alterada! Os outros aparelhos conectados nesta conta foram desconectados." : "Perfil atualizado!");
     } catch (e: any) {
       alert("❌ " + e.message);
     } finally {
@@ -277,6 +273,7 @@ export default function MeuPerfilPage() {
       background: "linear-gradient(135deg, #F3F6F5 0%, #e2e8f0 100%)",
       padding: "32px 16px",
     }}>
+      <VigiaSessao />
       <div style={{
         maxWidth: 640, margin: "0 auto",
         background: "#fff", borderRadius: 18,

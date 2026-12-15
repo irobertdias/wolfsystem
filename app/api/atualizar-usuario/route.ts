@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { trocarEmailUsuarioComVinculos } from "../../lib/troca-email-usuario";
+import { encerrarOutrasSessoes, encerrarTodasSessoes } from "../../lib/encerrar-sessoes";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -118,6 +119,8 @@ export async function POST(req: NextRequest) {
         if (authUpdateErr) {
           return NextResponse.json({ success: false, error: "Falha ao atualizar senha: " + authUpdateErr.message });
         }
+        // 🔐 Senha nova: derruba os outros logins, fica só este
+        await encerrarOutrasSessoes(supabase, token);
       }
 
       // ═══ Atualiza dados (nome, telefone, foto) ═══
@@ -226,6 +229,13 @@ export async function POST(req: NextRequest) {
         }, { status: 403 });
       }
 
+      // 🔐 Senha trocada: se o admin trocou a própria, fica só o login dele;
+      // se trocou a de outro usuário, derruba todos os logins desse usuário.
+      const derrubarLoginsDoAlvo = async (userIdAlvo: string, emailLogin: string, senha: string) => {
+        if (userIdAlvo === authUser.id) await encerrarOutrasSessoes(supabase, token);
+        else await encerrarTodasSessoes(supabase, emailLogin, senha);
+      };
+
       // Valida senha nova (se vier)
       if (nova_senha && nova_senha.length < 6) {
         return NextResponse.json({ success: false, error: "Nova senha deve ter no mínimo 6 caracteres" });
@@ -259,6 +269,7 @@ export async function POST(req: NextRequest) {
             error: "Falha ao atualizar auth: " + authUpdateErr.message,
           });
         }
+        await derrubarLoginsDoAlvo(alvo.user_id, alvo.email, nova_senha);
       }
 
       // ═══ Atualiza usuarios_workspace ═══
@@ -286,6 +297,7 @@ export async function POST(req: NextRequest) {
         if (nova_senha) {
           const { error } = await supabase.auth.admin.updateUserById(alvo.user_id, { password: nova_senha });
           if (error) return NextResponse.json({ success: false, error: "O e-mail e os vínculos foram atualizados, mas a nova senha não foi salva. Tente alterar somente a senha." });
+          await derrubarLoginsDoAlvo(alvo.user_id, novo_email, nova_senha);
         }
         return NextResponse.json({ success: true, email_atual: novo_email, ...resultado });
       }

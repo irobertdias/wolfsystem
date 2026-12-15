@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../lib/supabase";
 
@@ -13,6 +13,12 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
+  // Veio de uma sessão derrubada (senha trocada noutro aparelho)
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("sessao") === "encerrada") {
+      setAviso("Sua sessão foi encerrada: a senha desta conta foi alterada ou o acesso saiu deste aparelho. Entre novamente.");
+    }
+  }, []);
 
   // No subdomínio rev.* (módulo Revisional) o login volta para o painel do consultor.
   const irParaInicio = async () => {

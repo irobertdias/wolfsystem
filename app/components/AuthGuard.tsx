@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../lib/supabase";
 import AvisoPropostaAceita from "./AvisoPropostaAceita";
+import VigiaSessao from "./VigiaSessao";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 🔒 AUTH GUARD — Wolf System
@@ -135,6 +136,7 @@ export default function AuthGuard({
     });
     return () => subscription.unsubscribe();
   }, []);
+
   if (estado === "verificando") {
     return (
       <div style={{
@@ -157,7 +159,7 @@ export default function AuthGuard({
     return null;
   }
 
-  return <>{children}<FaixaSuporte />{!requireSuperAdmin && <AvisoPropostaAceita />}</>;
+  return <>{children}<VigiaSessao /><FaixaSuporte />{!requireSuperAdmin && <AvisoPropostaAceita />}</>;
 }
 
 // Selo discreto quando o super admin está no workspace de um cliente pelo "Acessar como cliente".

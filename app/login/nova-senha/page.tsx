@@ -34,6 +34,8 @@ function NovaSenhaConteudo() {
       setErro(msg.includes("different") || msg.includes("same") ? "Escolha uma senha diferente da provisória." : "Erro ao atualizar senha!");
       return;
     }
+    // 🔐 Senha nova: derruba os outros logins desta conta, fica só este
+    await supabase.auth.signOut({ scope: "others" }).catch(() => undefined);
     try { sessionStorage.removeItem("wolf_sessao_validada"); } catch {}
     if (primeiroAcesso) {
       // Primeiro acesso: já entra no sistema com a senha nova.
