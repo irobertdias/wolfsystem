@@ -236,21 +236,53 @@ async function responderAntesDoTipo({ apiKey, modelo = 'gpt-4.1-mini', nomeIA = 
   } finally { clearTimeout(t); }
 }
 
-/** Follow-up de quem não respondeu se é financiamento ou empréstimo. */
-async function lembreteTipo({ apiKey, modelo = 'gpt-4.1-mini', nomeIA = 'Júlia', historico, n = 1, total = 4 }) {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
-  try {
-    const r = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST', signal: ctl.signal,
-      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: modelo, temperature: 0.7,
-        messages: [{ role: 'system', content: `Você é a ${nomeIA}, de um escritório que revisa financiamentos (baixa juros abusivos e a parcela). O cliente não respondeu se o contrato dele é financiamento (veículo ou imóvel) ou empréstimo. Este é o lembrete ${n} de ${total}. Escreva UMA mensagem curta de WhatsApp (até ~20 palavras), simpática e natural, retomando essa pergunta de um jeito diferente das mensagens anteriores (não copie nenhuma). Sem pressionar, sem listas, no máximo 1 emoji.${n >= total ? ' É o último: diga também que fica à disposição quando ele quiser.' : ''} Só o texto.` },
-          ...(historico || []).slice(-8)] }),
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j?.error?.message || 'OpenAI ' + r.status);
-    return String(j.choices[0].message.content || '').trim();
-  } finally { clearTimeout(t); }
+/**
+ * Follow-up de quem não respondeu se é financiamento ou empréstimo (15/12: o usuário achou os da IA
+ * "robotizados" — todos repetiam "financiamento ou empréstimo?"). Agora são textos escritos à mão,
+ * cada lembrete com um ângulo diferente, em linguagem de gente, com o primeiro nome quando houver:
+ *   1 (30 min) cutucada leve · 2 (3 h) motivo pra responder · 3 (8 h) resposta de uma palavra · 4 (22 h) porta aberta.
+ * Sorteia entre variações e nunca repete um texto que já está no histórico.
+ */
+const LEMBRETES_TIPO = [
+  [
+    '{Nome}, conseguiu ver minha mensagem? 😊 Hoje você paga financiamento de carro ou de casa?',
+    'Oi{, Nome}! Só pra eu conseguir te ajudar: você paga parcela de carro, moto ou casa hoje?',
+    '{Nome}, tô por aqui ainda 😊 Seu financiamento é de carro ou de imóvel?',
+  ],
+  [
+    '{Nome}, muita gente paga juros bem acima da média no financiamento e nem sabe. O seu é de carro ou de casa?',
+    'Dá pra revisar o contrato e baixar a parcela sem trocar de banco 😉 Seu financiamento é de quê{, Nome}?',
+    'Quase todo dia aparece contrato com juros acima da média do Banco Central. O seu financiamento é de carro ou de casa{, Nome}?',
+  ],
+  [
+    'Se ficar mais fácil, me responde só com uma palavra: *carro*, *casa* ou *empréstimo* 👍',
+    '{Nome}, pode ser bem rapidinho: é só me mandar *carro*, *casa* ou *empréstimo* que eu já te digo se dá pra reduzir 👍',
+  ],
+  [
+    '{Nome}, não quero te encher 🙂 Quando quiser ver se dá pra baixar sua parcela, é só me chamar aqui.',
+    'Vou deixar você à vontade{, Nome} 🙂 Se um dia quiser saber se tá pagando juros a mais, me chama aqui que eu te ajudo.',
+  ],
+];
+function primeiroNome(nome) {
+  const p = String(nome || '').trim().split(/\s+/)[0] || '';
+  // só nome de gente: letras, 2 a 15, sem número/emoji/empresa
+  if (!/^[A-Za-zÀ-ÖØ-öø-ÿ]{2,15}$/.test(p)) return '';
+  if (/^(loja|auto|autos|studio|estudio|empresa|oficina|comercial|mercado|distribuidora|dr|dra|sr|sra|grupo|casa|boutique|clinica|cliente|whatsapp|business)$/i.test(p.normalize('NFD').replace(/[̀-ͯ]/g, ''))) return '';
+  return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+}
+function montarLembrete(modelo, nome) {
+  let t = modelo.replace(/\{, Nome\}/g, nome ? ', ' + nome : '');
+  t = nome ? t.replace(/\{Nome\}/g, nome) : t.replace(/^\{Nome\},\s*/, '').replace(/\{Nome\}/g, '');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+async function lembreteTipo({ historico, n = 1, total = 4, nomeCliente } = {}) {
+  // último lembrete sempre é o de "porta aberta"; os do meio seguem a ordem
+  const idx = n >= total ? LEMBRETES_TIPO.length - 1 : Math.min(n - 1, LEMBRETES_TIPO.length - 2);
+  const nome = primeiroNome(nomeCliente);
+  const jaFoi = new Set((historico || []).filter((m) => m.role === 'assistant').map((m) => String(m.content || '').trim()));
+  const opcoes = LEMBRETES_TIPO[Math.max(0, idx)].map((m) => montarLembrete(m, nome)).filter((m) => !jaFoi.has(m));
+  const lista = opcoes.length ? opcoes : LEMBRETES_TIPO[Math.max(0, idx)].map((m) => montarLembrete(m, nome));
+  return lista[Math.floor(Math.random() * lista.length)];
 }
 
 module.exports = { lembreteTipo, passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO, saudacaoUnica, classificarTipo,

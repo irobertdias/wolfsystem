@@ -406,8 +406,8 @@ module.exports = function criar({ ctx, log, previous }) {
         s.pendentes = [];
         if (lemb && s.etq_qualif !== 'semi' && !s.encerrado) {
           let msg = '';
-          try { msg = await fu.lembreteTipo({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', nomeIA, historico: s.historico, n: Number(lemb[1]), total: Number(lemb[2]) }); } catch (e) { log(meta.numero, 'funil qualifica lembrete: ' + e.message); }
-          if (!msg) msg = 'Oi! Conseguiu ver minha mensagem? 😊 O seu contrato é de financiamento (veículo ou imóvel) ou empréstimo?';
+          try { msg = await fu.lembreteTipo({ historico: s.historico, n: Number(lemb[1]), total: Number(lemb[2]), nomeCliente: s.funil?.nome || nomeContato }); } catch (e) { log(meta.numero, 'funil qualifica lembrete: ' + e.message); }
+          if (!msg) msg = 'Conseguiu ver minha mensagem? 😊 Hoje você paga financiamento de carro ou de casa?';
           await enviar(msg);
           s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
           log(meta.numero, `funil qualifica: follow-up ${lemb[1]}/${lemb[2]}`);
