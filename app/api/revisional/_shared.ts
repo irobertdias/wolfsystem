@@ -69,7 +69,7 @@ export const CONFIG_PADRAO: Omit<ConfigRevisional, "workspace_id"> = {
   empresa_nome: "",
   empresa_cnpj: "",
   whatsapp_contato: "",
-  validade_minutos: 1440,
+  validade_minutos: 15, // padrão: proposta vale 15 minutos (pedido de 17/12)
   percentual_imovel: 35,
   percentual_veiculo: 35,
   taxa_veiculo: 1.5,

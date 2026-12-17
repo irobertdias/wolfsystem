@@ -15,7 +15,7 @@ export async function PUT(request: NextRequest) {
     if (!podeConfigurarRevisional(acesso)) {
       return NextResponse.json({ success: false, error: "Sem permissão para alterar as configurações do Revisional" }, { status: 403 });
     }
-    const minutos = Math.round(n(body.validade_minutos, 1, 43200, 1440));
+    const minutos = Math.round(n(body.validade_minutos, 1, 43200, 15));
     const registro = {
       workspace_id: acesso.workspaceId,
       empresa_nome: String(body.empresa_nome || "").trim().slice(0, 160),

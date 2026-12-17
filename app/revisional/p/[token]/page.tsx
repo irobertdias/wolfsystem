@@ -72,11 +72,12 @@ function Contador({ expiraEm, deslocamento, onExpirar }: { expiraEm: string; des
   const s = Math.floor((resto % 60_000) / 1000);
   const p = (n: number) => String(n).padStart(2, "0");
   return (
-    <div className="flex items-center justify-between gap-3 rounded-3xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 px-4 py-3.5 print:hidden">
+    // fixo no topo: o cliente vê o tempo correndo enquanto rola a proposta
+    <div className="sticky top-2 z-30 flex items-center justify-between gap-3 rounded-3xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 px-4 py-3.5 shadow-lg shadow-amber-900/10 print:hidden">
       <div className="flex items-center gap-2.5">
         <span className="relative flex h-2.5 w-2.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" /><span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-amber-500" /></span>
         <div className="leading-tight">
-          <div className="text-[13px] font-bold text-amber-900">Condição por tempo limitado</div>
+          <div className="text-[13px] font-bold text-amber-900">{resto < 5 * 60_000 ? "Últimos minutos desta condição!" : "Esta proposta expira em"}</div>
           <div className="text-[11px] text-amber-700">Válida até {new Date(expiraEm).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</div>
         </div>
       </div>

@@ -184,6 +184,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         ok: true, empresa: cfg.empresa_nome || ws, cnpj: cfg.empresa_cnpj || null, whatsapp: cfg.whatsapp_contato || null,
         validade_proposta_horas: Math.round(cfg.validade_minutos / 60 * 10) / 10,
+        validade_proposta_minutos: cfg.validade_minutos,
         tipos: ["veiculo (financiamento de carro/moto/caminhão)", "emprestimo (pessoal ou consignado)", "imovel (financiamento imobiliário)"],
         metodo: "comparação da taxa do contrato com a taxa média de mercado do Banco Central para o mês do contrato",
       });

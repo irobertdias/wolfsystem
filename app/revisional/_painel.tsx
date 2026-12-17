@@ -97,7 +97,7 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
   const [erroAcesso, setErroAcesso] = useState("");
   const [aba, setAba] = useState<"nova" | "lista" | "config">("nova");
   const [config, setConfig] = useState<Config | null>({
-    empresa_nome: "", empresa_cnpj: "", whatsapp_contato: "", validade_minutos: 1440,
+    empresa_nome: "", empresa_cnpj: "", whatsapp_contato: "", validade_minutos: 15,
     percentual_imovel: 35, percentual_veiculo: 35, taxa_veiculo: 1.5, metodo_veiculo: "percentual",
   });
   const [podeConfigurar, setPodeConfigurar] = useState(false);
@@ -808,7 +808,7 @@ function ListaPropostas({ propostas, config, podeExcluir, onMudou, onEditar, ven
       setOcupado(p.id);
       try {
         await api(`/api/revisional/propostas/${p.id}`, { method: "PATCH", body: JSON.stringify({ acao: "renovar" }) });
-        expira = new Date(Date.now() + (config?.validade_minutos || 1440) * 60_000).toISOString();
+        expira = new Date(Date.now() + (config?.validade_minutos || 15) * 60_000).toISOString();
         onMudou();
       } catch (e: any) { janela?.close(); alert(e.message); setOcupado(""); return; }
       setOcupado("");
@@ -888,7 +888,7 @@ function ListaPropostas({ propostas, config, podeExcluir, onMudou, onEditar, ven
                   <a href={linkWhats(p.cliente_telefone, respostaRecusa(p.motivo_recusa, p.cliente_nome, vendedor || p.consultor_nome))} target="_blank" rel="noreferrer" className={`${botaoSec} !bg-[#FEF2F2] !text-[#B91C1C] hover:!bg-[#FEE2E2]`} title={`Resposta sugerida para “${ROTULO_RECUSA[categoriaRecusa(p.motivo_recusa)]}” — você revisa e envia`}>💡 Tentar reverter</a>
                 )}
                 {(p.status === "expirada" || p.status === "cancelada" || aberta) && (
-                  <button disabled={ocupado === p.id} onClick={() => acao(p, "renovar")} className={botaoSec} title={`Mais ${config?.validade_minutos || 1440} minutos a partir de agora`}><Icone nome="atualizar" tamanho={13} />Renovar</button>
+                  <button disabled={ocupado === p.id} onClick={() => acao(p, "renovar")} className={botaoSec} title={`Mais ${config?.validade_minutos || 15} minutos a partir de agora`}><Icone nome="atualizar" tamanho={13} />Renovar</button>
                 )}
                 {aberta && <button disabled={ocupado === p.id} onClick={() => acao(p, "cancelar")} className={`${botaoSec} !bg-[#FEF2F2] !text-[#B91C1C] hover:!bg-[#FEE2E2]`}><Icone nome="x" tamanho={13} />Cancelar</button>}
                 {podeExcluir && <button disabled={ocupado === p.id} onClick={() => excluir(p)} title="Excluir proposta" aria-label="Excluir proposta" className={`${botaoSec} !bg-[#FEF2F2] !text-[#B91C1C] hover:!bg-[#FEE2E2]`}><Icone nome="lixeira" tamanho={13} />Excluir</button>}
