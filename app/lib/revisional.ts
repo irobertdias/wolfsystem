@@ -111,6 +111,12 @@ export type ResultadoVeiculo = {
   saldo_quitacao?: number | null;          // quanto custa quitar hoje pelo contrato
   saldo_quitacao_revisado?: number | null; // quanto custaria com a taxa corrigida
   desconto_quitacao?: number | null;
+  // Cálculo da planilha da Click (17/12), por taxa sem balão:
+  parcela_taxa?: number;       // parcela recalculada na taxa (PMT) — "valor da parcela corrigido"
+  total_atual?: number;        // parcela atual × total de parcelas
+  total_correto?: number;      // parcela_taxa × total de parcelas
+  pago_ate_agora?: number;     // parcela atual × pagas
+  divida_real?: number;        // total_correto − pago_ate_agora → parcela nova = divida_real ÷ restantes
 };
 
 const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
@@ -313,11 +319,16 @@ export function calcularVeiculo(d: DadosVeiculo): ResultadoVeiculo {
     const vp = valorPresente(d.parcela_atual, balao, taxaRecalculo, d.prazo);
     fator = vp > 0 ? d.valor_financiado / vp : 1;
   }
-  const parcela_corrigida = r2(
-    d.metodo !== "percentual" && balao <= 0
-      ? parcelaPrice(d.valor_financiado, taxaRecalculo, d.prazo)
-      : d.parcela_atual * fator
-  );
+  const porTaxaSemBalao = d.metodo !== "percentual" && balao <= 0;
+  const parcela_taxa = r2(porTaxaSemBalao ? parcelaPrice(d.valor_financiado, taxaRecalculo, d.prazo) : d.parcela_atual * fator);
+  // Planilha da Click (Click e Aprove, 17/12): o que o cliente já pagou a mais é descontado nas
+  // parcelas que faltam. Dívida real = parcela correta × total − o que já pagou; parcela nova = dívida real ÷ restantes.
+  const planilha = porTaxaSemBalao && restantes > 0 && pagas > 0 && parcela_taxa < d.parcela_atual;
+  const total_atual = r2(d.parcela_atual * d.prazo);
+  const total_correto = r2(parcela_taxa * d.prazo);
+  const pago_ate_agora = r2(d.parcela_atual * pagas);
+  const divida_real = r2(Math.max(0, total_correto - pago_ate_agora));
+  const parcela_corrigida = planilha ? r2(divida_real / restantes) : parcela_taxa;
   const balao_corrigido = r2(balao * fator);
   const reducao_parcela = r2(Math.max(0, d.parcela_atual - parcela_corrigida));
   const reducao_balao = r2(Math.max(0, balao - balao_corrigido));
@@ -339,12 +350,16 @@ export function calcularVeiculo(d: DadosVeiculo): ResultadoVeiculo {
       : valorPresente(parcela_corrigida, balao_corrigido, taxa_aplicada as number, restantes));
     desconto_quitacao = r2(Math.max(0, saldo_quitacao - saldo_quitacao_revisado));
   }
+  // Juros pagos a mais por parcela, na taxa (planilha: "parcela do carnê − parcela reajustada").
+  const juros_por_parcela = r2(Math.max(0, d.parcela_atual - parcela_taxa));
   return {
     parcela_corrigida,
     reducao_parcela,
     reducao_total: r2(reducao_parcela * restantes + balaoEmAberto),
-    estorno: r2(reducao_parcela * pagas),
-    economia_total: r2(reducao_parcela * d.prazo + balaoEmAberto),
+    // planilha: restituição = juros por parcela × pagas (já embutida na parcela nova); economia = total atual − total correto
+    estorno: planilha ? r2(juros_por_parcela * pagas) : r2(reducao_parcela * pagas),
+    economia_total: planilha ? r2(total_atual - total_correto) : r2(reducao_parcela * d.prazo + balaoEmAberto),
+    ...(planilha ? { parcela_taxa, total_atual, total_correto, pago_ate_agora, divida_real } : {}),
     restantes,
     taxa_contratada,
     taxa_aplicada,

@@ -82,7 +82,8 @@ async function montar(b: any, ws: string) {
     Object.assign(bruto, { percentual_correcao: cfg.percentual_imovel, taxa_media_mensal: tx?.taxa_mensal || 0, taxa_media_ref: tx?.referencia || "" });
   } else {
     if (!tx) throw Object.assign(new Error("O Banco Central não respondeu agora. Tente de novo em alguns minutos."), { amigavel: true });
-    Object.assign(bruto, { metodo: "bacen", taxa_media_mensal: tx.taxa_mensal, taxa_media_ref: tx.referencia, percentual_correcao: cfg.percentual_veiculo, taxa_corrigida: cfg.taxa_veiculo });
+    // escritório com taxa fixa (planilha da Click: 1% a.m.) usa a taxa dele; senão, a média do BCB
+    Object.assign(bruto, { metodo: cfg.metodo_veiculo === "taxa" ? "taxa" : "bacen", taxa_media_mensal: tx.taxa_mensal, taxa_media_ref: tx.referencia, percentual_correcao: cfg.percentual_veiculo, taxa_corrigida: cfg.taxa_veiculo });
   }
   const dados = normalizarDados(tipo, bruto);
   return { tipo, dados, cfg, tx, pagasEstimadas, estimados, erros: validarDados(tipo, dados) };
@@ -150,7 +151,7 @@ function resumir(tipo: TipoRevisional, dados: DadosImovel | DadosVeiculo, tx: Aw
       banco: d.banco, veiculo: tipo === "veiculo" ? [d.modelo, d.ano].filter(Boolean).join(" ") || null : undefined,
       parcela_atual: brl(d.parcela_atual), parcela_revisada: brl(r.parcela_corrigida), reducao_por_mes: brl(r.reducao_parcela),
       parcelas_pagas: d.pagas, parcelas_restantes: r.restantes, pagas_estimadas_pela_data: pagasEstimadas,
-      economia_nas_parcelas_que_faltam: brl(r.reducao_total), valor_a_restituir_do_que_ja_pagou: brl(r.estorno), economia_total_do_contrato: brl(r.economia_total),
+      economia_nas_parcelas_que_faltam: brl(r.reducao_total), ...(r.divida_real != null ? { juros_pagos_a_mais_ja_descontados_na_parcela_nova: brl(r.estorno), divida_real: brl(r.divida_real) } : { valor_a_restituir_do_que_ja_pagou: brl(r.estorno) }), economia_total_do_contrato: brl(r.economia_total),
       taxa_do_contrato: pct(r.taxa_contratada), taxa_media_banco_central: pct(r.taxa_media_mensal), referencia_bacen: tx?.referencia || null,
       vezes_acima_da_media: r.vezes_media,
       parcela_balao: r.balao ? { atual: brl(r.balao), revisada: brl(r.balao_corrigido || 0) } : null,

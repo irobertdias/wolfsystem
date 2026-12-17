@@ -345,7 +345,14 @@ export default function PropostaRevisionalPage() {
                   <Linha icone="📉" rotulo="Redução por parcela" valor={brl(r.reducao_parcela)} destaque="text-emerald-600" />
                   {r.balao > 0 && <Linha icone="🎈" rotulo={`Parcela balão: ${brl(r.balao)} passa para`} valor={brl(r.balao_corrigido)} destaque="text-emerald-600" />}
                   <Linha icone="📅" rotulo={`Redução nas ${r.restantes} parcelas restantes${r.balao > 0 ? " e no balão" : ""}`} valor={brl(r.reducao_total)} />
-                  <Linha icone="💸" rotulo={`Devolução das ${d.pagas} parcelas já pagas`} valor={brl(r.estorno)} destaque="text-amber-600" />
+                  {r.divida_real != null ? <>
+                    {/* cálculo da planilha (Click/Aprove): o que já pagou a mais vem descontado nas parcelas que faltam */}
+                    <Linha icone="🧾" rotulo={`Total do contrato hoje (${d.prazo}x de ${brl(d.parcela_atual)})`} valor={brl(r.total_atual)} />
+                    <Linha icone="📐" rotulo={`Total correto (${d.prazo}x de ${brl(r.parcela_taxa)})`} valor={brl(r.total_correto)} />
+                    <Linha icone="✅" rotulo={`Já pago (${d.pagas} parcelas)`} valor={brl(r.pago_ate_agora)} />
+                    <Linha icone="🎯" rotulo="Dívida real (total correto − já pago)" valor={brl(r.divida_real)} destaque="text-emerald-600" />
+                    <Linha icone="💸" rotulo={`Juros pagos a mais nas ${d.pagas} parcelas (já descontados na parcela nova)`} valor={brl(r.estorno)} destaque="text-amber-600" />
+                  </> : <Linha icone="💸" rotulo={`Devolução das ${d.pagas} parcelas já pagas`} valor={brl(r.estorno)} destaque="text-amber-600" />}
                   {r.saldo_quitacao != null && <>
                     <Linha icone="🏁" rotulo="Para quitar hoje pelo contrato" valor={brl(r.saldo_quitacao)} />
                     <Linha icone="✅" rotulo="Para quitar com a revisão" valor={brl(r.saldo_quitacao_revisado)} destaque="text-emerald-600" />

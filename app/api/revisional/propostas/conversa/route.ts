@@ -55,7 +55,10 @@ export async function GET(request: NextRequest) {
         };
       }
     }
-    return NextResponse.json({ success: true, propostas, posvenda }, { headers: SEM_CACHE });
+    // taxa do escritório para a calculadora rápida do chat (planilha da Click: taxa fixa)
+    const { data: tc } = await supabaseServer.from("revisional_config").select("metodo_veiculo,taxa_veiculo").eq("workspace_id", acesso.workspaceId).maybeSingle();
+    const calculo = { metodo: (tc as any)?.metodo_veiculo === "taxa" ? "taxa" : "bacen", taxa: Number((tc as any)?.taxa_veiculo) || 0 };
+    return NextResponse.json({ success: true, propostas, posvenda, calculo }, { headers: SEM_CACHE });
   } catch (error) {
     const { status, message } = respostaErroAcesso(error);
     return NextResponse.json({ success: false, error: message }, { status });

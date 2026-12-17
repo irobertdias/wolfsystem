@@ -235,7 +235,9 @@ export async function gerarPdfProposta(p: PropostaPdf) {
   y += 5;
   const kpis: [string, number, RGB][] = imovel
     ? [["Saldo devedor correto", r.saldo_correto, C.azul600], ["Economia por parcela", r.diferenca_parcela, C.verde600], ["Economia até o fim", r.economia_total, C.roxo500]]
-    : [["Devolução das pagas", r.estorno, C.ambar500], ["Redução nas restantes", r.reducao_total, C.azul600], ["Economia total", r.economia_total, C.verde600]];
+    : r.divida_real != null
+      ? [["Juros pagos a mais", r.estorno, C.ambar500], ["Dívida real", r.divida_real, C.azul600], ["Economia total", r.economia_total, C.verde600]]
+      : [["Devolução das pagas", r.estorno, C.ambar500], ["Redução nas restantes", r.reducao_total, C.azul600], ["Economia total", r.economia_total, C.verde600]];
   const wk = (W - 8) / 3;
   kpis.forEach(([k, v, cor], i) => {
     const kx = M + i * (wk + 4);
@@ -331,7 +333,11 @@ export async function gerarPdfProposta(p: PropostaPdf) {
     : [["Redução por parcela", brl(r.reducao_parcela), C.verde600],
        ...(r.balao > 0 ? [["Parcela balão (contrato → revisada)", `${brl(r.balao)} → ${brl(r.balao_corrigido)}`, C.verde600] as [string, string, RGB]] : []),
        [`Redução nas ${r.restantes} parcelas restantes${r.balao > 0 ? " e no balão" : ""}`, brl(r.reducao_total)],
-       [`Devolução das ${d.pagas} parcelas pagas`, brl(r.estorno), C.ambar800],
+       ...(r.divida_real != null
+         ? [[`Total do contrato hoje (${d.prazo}x)`, brl(r.total_atual)], [`Total correto (${d.prazo}x de ${brl(r.parcela_taxa)})`, brl(r.total_correto)],
+            [`Já pago (${d.pagas} parcelas)`, brl(r.pago_ate_agora)], ["Dívida real (total correto − já pago)", brl(r.divida_real), C.verde600],
+            [`Juros pagos a mais (já descontados na parcela nova)`, brl(r.estorno), C.ambar800]] as [string, string, RGB?][]
+         : [[`Devolução das ${d.pagas} parcelas pagas`, brl(r.estorno), C.ambar800]] as [string, string, RGB?][]),
        ...(r.saldo_quitacao != null ? [["Quitação hoje (contrato → revisada)", `${brl(r.saldo_quitacao)} → ${brl(r.saldo_quitacao_revisado)}`, C.verde600] as [string, string, RGB]] : [])];
   const h3 = quadro("Apuração", C.vermelho500, res, M, y, W);
   y += h3 + 4;

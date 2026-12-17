@@ -432,8 +432,8 @@ function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pr
     : { nome: pre?.nome || "", documento: pre?.documento ? formatarDocumento(pre.documento) : "", telefone: pre?.telefone || "" });
   const [consultor, setConsultor] = useState(editar?.consultor_nome || usuarioNome);
   const [imovel, setImovel] = useState<Record<string, any>>(editar?.tipo === "imovel" ? { ...IMOVEL_VAZIO, ...dadosParaForm(editar) } : { ...IMOVEL_VAZIO, percentual_correcao: config.percentual_imovel, ...preParaForm(pre, "imovel") });
-  const [veiculoForm, setVeiculoForm] = useState<Record<string, any>>(editar?.tipo === "veiculo" ? { ...VEICULO_VAZIO, ...dadosParaForm(editar) } : { ...VEICULO_VAZIO, metodo: "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo, ...preParaForm(pre, "veiculo") });
-  const [emprestimoForm, setEmprestimoForm] = useState<Record<string, any>>(editar?.tipo === "emprestimo" ? { ...EMPRESTIMO_VAZIO, ...dadosParaForm(editar) } : { ...EMPRESTIMO_VAZIO, metodo: "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo, ...preParaForm(pre, "emprestimo") });
+  const [veiculoForm, setVeiculoForm] = useState<Record<string, any>>(editar?.tipo === "veiculo" ? { ...VEICULO_VAZIO, ...dadosParaForm(editar) } : { ...VEICULO_VAZIO, metodo: config.metodo_veiculo === "taxa" ? "taxa" : "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo, ...preParaForm(pre, "veiculo") });
+  const [emprestimoForm, setEmprestimoForm] = useState<Record<string, any>>(editar?.tipo === "emprestimo" ? { ...EMPRESTIMO_VAZIO, ...dadosParaForm(editar) } : { ...EMPRESTIMO_VAZIO, metodo: config.metodo_veiculo === "taxa" ? "taxa" : "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo, ...preParaForm(pre, "emprestimo") });
   // Veículo e empréstimo usam o mesmo cálculo (parcelas fixas); cada um guarda o seu formulário.
   const emprestimo = tipo === "emprestimo";
   const veiculo = emprestimo ? emprestimoForm : veiculoForm;
@@ -538,8 +538,8 @@ function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pr
     setGerada(null); setCopiado(false);
     setCliente({ nome: "", documento: "", telefone: "" });
     setImovel({ ...IMOVEL_VAZIO, percentual_correcao: config.percentual_imovel });
-    setVeiculoForm({ ...VEICULO_VAZIO, metodo: "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo });
-    setEmprestimoForm({ ...EMPRESTIMO_VAZIO, metodo: "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo });
+    setVeiculoForm({ ...VEICULO_VAZIO, metodo: config.metodo_veiculo === "taxa" ? "taxa" : "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo });
+    setEmprestimoForm({ ...EMPRESTIMO_VAZIO, metodo: config.metodo_veiculo === "taxa" ? "taxa" : "bacen", percentual_correcao: config.percentual_veiculo, taxa_corrigida: config.taxa_veiculo });
   }
 
   if (gerada) {
@@ -755,7 +755,11 @@ function NovaSimulacao({ config, usuarioNome, onCriada, editar, onSairEdicao, pr
             : [["Redução por parcela", resultado.reducao_parcela, ""],
                ...(resultado.balao ? [["Parcela balão", resultado.balao, ""], ["Balão corrigido", resultado.balao_corrigido, "text-[var(--w-700)]"]] : []),
                [`Redução nas ${resultado.restantes} restantes${resultado.balao ? " + balão" : ""}`, resultado.reducao_total, "text-[var(--w-700)]"],
-               ["Estorno das pagas", resultado.estorno, "text-[#C2410C]"],
+               ...(resultado.divida_real != null
+                 ? [["Parcela na taxa (PMT)", resultado.parcela_taxa, ""], ["Total do contrato hoje", resultado.total_atual, ""], ["Total correto", resultado.total_correto, ""],
+                    ["Já pago", resultado.pago_ate_agora, ""], ["Dívida real (÷ restantes = parcela nova)", resultado.divida_real, "text-[var(--w-700)]"],
+                    ["Juros pagos a mais (já descontados)", resultado.estorno, "text-[#C2410C]"]]
+                 : [["Estorno das pagas", resultado.estorno, "text-[#C2410C]"]]),
                ...(resultado.saldo_quitacao != null ? [["Quitação hoje (contrato)", resultado.saldo_quitacao, ""], ["Quitação com a revisão", resultado.saldo_quitacao_revisado, "text-[var(--w-700)]"], ["Desconto na quitação", resultado.desconto_quitacao, "text-[var(--w-700)]"]] : [])]
           ).map(([k, v, cor]) => (
             <div key={k} className="flex border-b border-[#F1F5F4] py-3 last:border-0"><span className="text-[#64748B]">{k}</span><b className={`ml-auto tabular-nums ${cor}`}>{brl(v)}</b></div>

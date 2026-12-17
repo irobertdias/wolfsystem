@@ -443,6 +443,7 @@ export function ChatSection() {
   useEffect(() => { setShowDadosRev(false); setCalcRev(null); }, [atendimentoAtivo?.numero]);
   // Calculadora rápida: simula a revisão com a taxa média do Banco Central sem sair do chat.
   const [calcRev, setCalcRev] = useState<null | { carregando?: boolean; erro?: string; r?: any; ref?: string; parcela?: number }>(null);
+  const calculoRevRef = useRef<{ metodo: string; taxa: number } | null>(null);
   const simularRev = async (d: any) => {
     setCalcRev({ carregando: true });
     try {
@@ -450,7 +451,10 @@ export function ChatSection() {
       const q = `tipo=${tipo}${tipo === "emprestimo" ? `&modalidade=${d.modalidade_emprestimo || "pessoal"}` : ""}${d.data_contrato ? `&mes=${d.data_contrato}` : ""}`;
       const tx = await (await fetch(`/api/revisional/taxa-media?${q}`)).json();
       if (!tx.success) throw new Error(tx.error || "Não consegui a taxa do Banco Central");
-      const dados = normalizarVeiculo({ valor_financiado: d.valor_financiado, parcela_atual: d.parcela_atual, prazo: d.prazo, pagas: d.pagas || 0, atrasadas: d.atrasadas || 0, metodo: "bacen", taxa_media_mensal: tx.taxa_mensal, taxa_media_ref: tx.referencia, data_contrato: d.data_contrato });
+      // mesmo método da proposta: taxa fixa do escritório (Click/Aprove: 1% a.m.) ou média do BCB
+      const cal = calculoRevRef.current;
+      const porTaxa = cal?.metodo === "taxa" && cal.taxa > 0;
+      const dados = normalizarVeiculo({ valor_financiado: d.valor_financiado, parcela_atual: d.parcela_atual, prazo: d.prazo, pagas: d.pagas || 0, atrasadas: d.atrasadas || 0, metodo: porTaxa ? "taxa" : "bacen", taxa_corrigida: porTaxa ? cal!.taxa : undefined, taxa_media_mensal: tx.taxa_mensal, taxa_media_ref: tx.referencia, data_contrato: d.data_contrato });
       setCalcRev({ r: calcularVeiculo(dados), ref: tx.referencia, parcela: d.parcela_atual });
     } catch (e: any) { setCalcRev({ erro: e.message }); }
   };
@@ -466,6 +470,7 @@ export function ChatSection() {
       const r = await fetch(`/api/revisional/propostas/conversa?workspace=${encodeURIComponent(wsId)}&numero=${encodeURIComponent(numero)}`, { cache: "no-store", headers: session ? { Authorization: `Bearer ${session.access_token}` } : {} });
       const j = await r.json().catch(() => ({}));
       if (numero === numeroAtivoRevRef.current) { setPropsRev(j.propostas || []); setPosVendaRev(j.posvenda || null); }
+      if (j.calculo) calculoRevRef.current = j.calculo;
     } catch {}
   };
   const numeroAtivoRevRef = useRef("");
