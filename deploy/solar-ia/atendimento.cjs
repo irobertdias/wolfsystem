@@ -109,13 +109,26 @@ function instrucoes(assistente, nicho, cfg) {
   ].filter((l) => l !== '').join('\n');
 }
 
-async function chamarIA({ apiKey, modelo, mensagens }) {
+// ROLETA-VENDEDORES: no horário comercial a IA só qualifica e passa para o vendedor.
+const TRANSFERIR = { type: 'function', function: { name: 'transferir_vendedor', description: 'Passa o lead para um vendedor (roleta). Chame assim que tiver o CONSUMO (conta de luz lida, ou quanto paga por mês em R$, ou kWh) e o NOME do cliente. O sistema escolhe o vendedor, manda a ficha para ele e avisa o cliente; depois disso você não escreve mais nada.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome do cliente' }, consumo_kwh: DADOS_SISTEMA.consumo_kwh, conta_valor: DADOS_SISTEMA.conta_valor, cidade: { type: 'string' }, uf: { type: 'string' }, interesse: { type: 'string', description: 'o que o cliente quer, se ele falou (ex.: casa, comércio, ampliação, ar-condicionado novo). Opcional.' } }, required: ['nome'] } } };
+const FERR_QUALIFICA = [TRANSFERIR, ...FERRAMENTAS.filter((t) => ['chamar_humano', 'encerrar'].includes(t.function.name))];
+const QUALIFICA_TXT = (empresa) => [
+  '',
+  'HORÁRIO COMERCIAL: QUALIFICAÇÃO (esta regra vale MAIS que o roteiro de venda acima)',
+  `- Agora você é a *assistente virtual da ${empresa}* e só faz a qualificação. Quem passa preço, kit e proposta é o vendedor.`,
+  '- Você precisa de 3 coisas: a cidade/estado (o sistema já conferiu se for Goiás), o CONSUMO e o NOME do cliente. Consumo: peça a *foto ou PDF da conta de luz* OU quanto ele paga de luz por mês (R$) — o que for mais fácil para ele.',
+  '- Uma pergunta por vez, mensagens curtas e simpáticas. Se a resposta já veio, não pergunte de novo.',
+  '- NÃO simule, NÃO fale preço, kit, número de placas, parcelas nem mande proposta. Se o cliente perguntar valor, diga que o vendedor já vai passar tudo certinho para ele.',
+  '- Assim que tiver consumo e nome, chame transferir_vendedor (não escreva despedida: o sistema avisa o cliente).',
+].join('\n');
+
+async function chamarIA({ apiKey, modelo, mensagens, ferramentas = FERRAMENTAS }) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 60000);
   try {
     const r = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST', signal: ctl.signal,
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: modelo, messages: mensagens, tools: FERRAMENTAS, temperature: 0.5 }),
+      body: JSON.stringify({ model: modelo, messages: mensagens, tools: ferramentas, temperature: 0.5 }),
     });
     const j = await r.json();
     if (!r.ok) throw Object.assign(new Error(j?.error?.message || 'OpenAI ' + r.status), { status: r.status, codigo: j?.error?.code });
@@ -218,6 +231,12 @@ module.exports = function criar({ ctx, log, previous }) {
     // NUMEROS-INTERNOS: quem recebe os avisos da empresa não é cliente; a Ana não responde.
     if (await numeroInterno(ctx.supabase, meta.workspaceId, meta.numero)) { log(meta.numero, 'número interno de avisos: ignorado'); return { parar: true }; }
     if ((await ctx.verificarBloqueioManualBot?.(meta.workspaceId, meta.canalId, meta.numero))?.bloqueado) return { parar: true };
+    // ROLETA-VENDEDORES: vendedor não é cliente; lead já passado para vendedor fica com ele.
+    let roleta = null; try { const arq = require.resolve('./roleta.cjs'); delete require.cache[arq]; roleta = require(arq); } catch (e) { log(meta.numero, 'roleta: ' + e.message); }
+    const R = (no.dados || {}).roleta;
+    const comRoleta = !!(roleta && roleta.cfgOk(R));
+    if (comRoleta && roleta.ehVendedor(R, meta.numero)) { log(meta.numero, 'número de vendedor: ignorado'); return { parar: true }; }
+    if (comRoleta && roleta.jaTransferido(meta.workspaceId, meta.numero)) { log(meta.numero, 'lead já está com vendedor: IA não responde'); return { parar: true }; }
     const at = await ctx.supabase.from('atendimentos').select('status,nome').eq('workspace_id', meta.workspaceId).eq('canal_id', meta.canalId).eq('numero', meta.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
     if (at.data?.status === 'resolvido') return { parar: true };
     const nomeContato = (() => { const x = String(at.data?.nome || '').trim(); return x && !/^\+?\d[\d\s()-]*$/.test(x) ? x.slice(0, 80) : undefined; })();
@@ -233,7 +252,11 @@ module.exports = function criar({ ctx, log, previous }) {
     if (novo) s.pendentes = [...s.pendentes, novo].slice(-15);
     // SO-UF (Prime, 14/12): a 1ª pergunta é cidade e estado; fora do estado atendido → avisa e encerra.
     const soUF = String(nicho.so_uf || '').trim().toUpperCase();
-    const saudacaoLocal = () => `Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra começar, de qual *cidade e estado* você está falando?`;
+    // Horário comercial: só qualifica (conversa que já tem proposta/aceite segue como estava).
+    const qualifica = comRoleta && roleta.horarioComercial(R) && !s.proposta && !s.aceita;
+    const saudacaoLocal = () => qualifica
+      ? `Olá! ☀️ Sou a assistente virtual da *${assistente.empresa || 'Prime Solar'}*. Pra começar, de qual *cidade e estado* você está falando?`
+      : `Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra começar, de qual *cidade e estado* você está falando?`;
     if (!s.pendentes.length) {
       if (!s.apresentou) {
         const a = soUF ? saudacaoLocal() : String(assistente.apresentacao || `Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Vou te mostrar quanto você pode economizar com energia solar. Me manda uma *foto da sua conta de luz*? Com ela eu calculo na hora o sistema ideal pra você.`);
@@ -342,32 +365,56 @@ module.exports = function criar({ ctx, log, previous }) {
         s.proposta ? `Proposta atual: proposta_id ${s.proposta.id}, nº ${s.proposta.numero}, link ${s.proposta.link}` : '',
         s.aceita ? (s.financiamento ? 'O cliente aceitou e escolheu FINANCIAMENTO: os dados estão em ANÁLISE DE CRÉDITO. Não diga que foi aprovado nem prometa visita/instalação; a equipe retorna com o resultado.' : 'O cliente JÁ APROVOU a proposta. Agora acompanhe: visita técnica, documentos, dúvidas.') : '',
       ].filter(Boolean).join('\n');
+      if (qualifica) entrada = entrada.replace('e já chame simular_sistema com esses dados', 'e, se ainda não souber o nome, pergunte o nome (sem falar de preço ou kit)');
       const conteudo = imagens.length ? [{ type: 'text', text: entrada || '(o cliente mandou uma imagem — se for a conta de luz, leia os dados)' }, ...imagens.slice(0, 3).map((u) => ({ type: 'image_url', image_url: { url: u } }))] : entrada;
-      const msgs = [{ role: 'system', content: instrucoes(assistente, nicho, cfg) + (memoria ? '\n\nMEMÓRIA DA CONVERSA:\n' + memoria : '') }, ...s.historico.slice(-30), { role: 'user', content: conteudo }];
+      const msgs = [{ role: 'system', content: instrucoes(assistente, nicho, cfg) + (qualifica ? '\n' + QUALIFICA_TXT(cfg.empresa?.nome || assistente.empresa || 'Prime Solar') : '') + (memoria ? '\n\nMEMÓRIA DA CONVERSA:\n' + memoria : '') }, ...s.historico.slice(-30), { role: 'user', content: conteudo }];
       const modelo = assistente.modelo || 'gpt-4.1', reserva = assistente.modelo_reserva || 'gpt-4.1-mini';
-      const saida = { humano: null, encerrar: null }; let resposta = '';
+      const saida = { humano: null, encerrar: null, vendedor: null }; let resposta = '';
+      const ferramentas = qualifica ? FERR_QUALIFICA : FERRAMENTAS;
       const guardarConta = (a) => { const k = ['consumo_kwh', 'conta_valor', 'tarifa', 'uf', 'cidade', 'ligacao', 'telhado', 'aumento_pct']; s.conta = { ...(s.conta || {}), ...Object.fromEntries(k.filter((x) => a[x] !== undefined && a[x] !== null && a[x] !== '').map((x) => [x, a[x]])) }; };
 
       for (let volta = 0; volta < 10; volta++) {
         let m;
-        try { m = await chamarIA({ apiKey, modelo, mensagens: msgs }); }
-        catch (e) { if (e.status === 401 || e.codigo === 'insufficient_quota') throw e; log(meta.numero, 'modelo principal falhou, usando reserva: ' + e.message); m = await chamarIA({ apiKey, modelo: reserva, mensagens: msgs }); }
+        try { m = await chamarIA({ apiKey, modelo, mensagens: msgs, ferramentas }); }
+        catch (e) { if (e.status === 401 || e.codigo === 'insufficient_quota') throw e; log(meta.numero, 'modelo principal falhou, usando reserva: ' + e.message); m = await chamarIA({ apiKey, modelo: reserva, mensagens: msgs, ferramentas }); }
         msgs.push(m);
         if (!m.tool_calls?.length) { resposta = String(m.content || '').trim(); break; }
         for (const tc of m.tool_calls) {
           let args = {}; try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
           let r; const fn = tc.function.name;
-          if (fn === 'simular_sistema') {
+          if (fn === 'transferir_vendedor' && qualifica) {
+            guardarConta(args);
+            const nomeLead = String(args.nome || s.nome || '').trim();
+            const temConsumo = Number(s.conta?.consumo_kwh) > 0 || Number(s.conta?.conta_valor) > 0 || Number(s.fatura?.media_kwh) > 0;
+            if (saida.vendedor) r = { ok: true, aviso: 'Já transferido.' };
+            else if (!temConsumo || !nomeLead) r = { ok: false, erro: `Ainda falta ${[!temConsumo && 'o consumo (conta de luz ou quanto paga por mês)', !nomeLead && 'o nome do cliente'].filter(Boolean).join(' e ')}. Pergunte (uma coisa por vez) e chame de novo.` };
+            else {
+              s.nome = nomeLead; if (args.interesse) s.interesse = String(args.interesse).slice(0, 200);
+              const sim = await roleta.simular(meta.workspaceId, { ...(s.conta || {}) });
+              const v = roleta.sortearERegistrar(meta.workspaceId, R, { numero: meta.numero, nome: nomeLead, origem: 'dia' });
+              let ficha = roleta.fichaDia({ nome: nomeLead, conta: s.conta, fatura: s.fatura, sim, numero: meta.numero });
+              if (s.interesse) ficha += `\nInteresse: ${s.interesse}`;
+              const env = await roleta.enviarTexto(meta.workspaceId, meta.canalId, v.whatsapp, ficha);
+              s.transferido = { vendedor: v.nome, em: new Date().toISOString(), ficha_enviada: env.ok };
+              saida.vendedor = v;
+              log(meta.numero, `roleta → ${v.nome} (ficha ${env.ok ? 'enviada' : 'FALHOU: ' + env.erro})`);
+              if (!s.qualificado) { s.qualificado = true; require(path.join(__dirname, 'etiquetas.cjs')).marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'qualificado', log); }
+              r = { ok: true, aviso: 'Transferido. O sistema já avisou o cliente; não escreva mais nada.' };
+            }
+          } else if (fn === 'simular_sistema') {
             guardarConta(args);
             r = await api(meta.workspaceId, 'simular', { ...(s.conta || {}), ...args });
+            if (r.ok) s.sim_ficha = { ok: true, paineis: r.paineis, painel_w: r.painel_w, potencia: r.potencia, geracao_kwh_mes: r.geracao_kwh_mes, investimento: r.investimento, conta_hoje: r.conta_hoje, ...(r.promocao ? { promocao: { kit: r.promocao.kit, investimento: r.promocao.investimento, nome: r.promocao.nome } } : {}) };
             if (r.ok) { s.ultima_simulacao = `${r.potencia}, ${r.paineis} painéis, economia ${r.economia_mes}/mês, investimento ${r.investimento}`; log(meta.numero, 'simulação ' + s.ultima_simulacao); if (!s.qualificado) { s.qualificado = true; require(path.join(__dirname, 'etiquetas.cjs')).marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'qualificado', log); log(meta.numero, 'etiqueta: Lead qualificado'); } }
           } else if (fn === 'enviar_proposta') {
             guardarConta(args);
             r = await api(meta.workspaceId, 'enviar_proposta', { ...(s.conta || {}), ...args, cliente: { nome: args.nome || nomeContato, telefone: so(meta.numero), cidade: args.cidade || s.conta?.cidade, uf: args.uf || s.conta?.uf, email: args.email }, novo: args.novo === true });
+            if (r.ok && args.nome) s.nome = String(args.nome).slice(0, 120);
             if (r.ok) { s.proposta = { id: r.proposta_id, numero: r.numero, link: r.link }; if (!s.aceita) require(path.join(__dirname, 'etiquetas.cjs')).marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'enviada', log); log(meta.numero, `proposta ${r.numero} ${r.atualizada ? 'atualizada' : 'criada'} (${r.investimento})`); }
           } else if (fn === 'aprovar_proposta') {
             await completarEndereco(args, s, (m) => log(meta.numero, m));
             r = await api(meta.workspaceId, 'aceitar', { ...args, proposta_id: args.proposta_id || s.proposta?.id, telefone: so(meta.numero) });
+            if (r.ok) { s.pagamento = String(args.pagamento || '').slice(0, 60); if (args.prazo) s.prazo = Number(args.prazo) || undefined; if (args.nome) s.nome = String(args.nome).slice(0, 120); }
             if (r.ok) { s.aceita = true; s.docs = { pedindo: true, arquivos: [] }; require(path.join(__dirname, 'etiquetas.cjs')).marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'aceita', log); if (/financ/i.test(args.pagamento || '')) s.financiamento = true; r.aviso = 'Agradeça com carinho (sem dizer que o financiamento foi aprovado e sem prometer visita/instalação) e PEÇA OS DOCUMENTOS: RG ou CNH (frente e verso) e o CPF se não estiver no documento, foto nítida ou PDF. Explique em 1 frase que sem eles o banco não consegue simular o financiamento e a equipe não monta o contrato.'; log(meta.numero, `proposta ${r.numero} aprovada (${args.pagamento}) → pedindo documentos`); }
           } else if (fn === 'agendar_visita') {
             await completarEndereco(args, s, (m) => log(meta.numero, m));
@@ -390,6 +437,20 @@ module.exports = function criar({ ctx, log, previous }) {
           else r = { ok: false, erro: 'ferramenta desconhecida' };
           msgs.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(r).slice(0, 12000) });
         }
+        if (saida.vendedor) break;
+      }
+      // ROLETA-VENDEDORES: lead qualificado → mensagem fixa ao cliente, conversa fica no Wolf com o vendedor e a IA para.
+      if (saida.vendedor) {
+        const primeiro = String(s.nome || '').trim().split(/\s+/)[0] || '';
+        const fem = saida.vendedor.fem === true;
+        const msg = `Certo${primeiro ? ', ' + primeiro.charAt(0).toUpperCase() + primeiro.slice(1).toLowerCase() : ''}! Agora vou transferir seu atendimento para ${fem ? 'a vendedora' : 'o vendedor'} *${saida.vendedor.nome}*. ${fem ? 'Ela' : 'Ele'} vai dar continuidade ao seu atendimento e vai te chamar do WhatsApp ${fem ? 'dela' : 'dele'}. Obrigada! ☀️`;
+        await enviar(msg);
+        s.apresentou = true;
+        s.historico = [...s.historico, { role: 'user', content: (imagens.length ? '[imagem enviada] ' : '') + bruto.slice(0, 2000) }, { role: 'assistant', content: msg }].slice(-40);
+        s.pendentes = []; delete s.erro; delete s.falhas;
+        await salvar();
+        await roleta.passarConversa(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, saida.vendedor);
+        return { parar: true };
       }
       if (!resposta && !saida.humano && !saida.encerrar) resposta = 'Só um instante: pode me mandar de novo o que você precisa? ☀️';
 
@@ -405,6 +466,18 @@ module.exports = function criar({ ctx, log, previous }) {
       s.historico = [...s.historico, { role: 'user', content: (imagens.length ? '[imagem enviada] ' : '') + bruto.slice(0, 2000) }, ...(resposta ? [{ role: 'assistant', content: resposta.slice(0, 3000) }] : [])].slice(-40);
       s.pendentes = []; delete s.erro; delete s.falhas;
       await salvar();
+      // ROLETA-VENDEDORES: lead atendido fora do horário comercial → vai na roleta das 08h com o relatório completo.
+      if (comRoleta && !roleta.horarioComercial(R) && !saida.encerrar && (s.local_ok || !soUF) && (Number(s.conta?.consumo_kwh) > 0 || Number(s.conta?.conta_valor) > 0 || s.proposta)) {
+        try {
+          let visita = ''; try { const v = JSON.parse(s.visitaAgendada || 'null'); if (Array.isArray(v)) visita = `${v[2] || ''} ${v[3] ? 'às ' + v[3] : ''}`.trim(); } catch {}
+          roleta.guardarNoite(meta.workspaceId, meta.numero, meta.canalId, {
+            nome: s.nome || nomeContato || '', conta: s.conta, fatura: s.fatura ? { valor_total: s.fatura.valor_total, media_kwh: s.fatura.media_kwh } : null, sim: s.sim_ficha || null,
+            ultima_simulacao: s.ultima_simulacao || '', pagamento: s.pagamento || '', prazo: s.prazo || null, financiamento: !!s.financiamento, visita,
+            docs: s.docs ? (s.docs.pedindo ? `pedidos (${(s.docs.arquivos || []).length} arquivo(s) recebido(s))` : 'recebidos ✅') : '',
+            desistencia: s.desistencia?.motivo || '', interesse: s.interesse || '',
+          });
+        } catch (e) { log(meta.numero, 'roleta noite: ' + e.message); }
+      }
 
       if (saida.humano) {
         vars.handoff_mensagem = resposta || 'Vou chamar um consultor para continuar com você. ☀️';
