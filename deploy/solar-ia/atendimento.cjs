@@ -449,7 +449,7 @@ module.exports = function criar({ ctx, log, previous }) {
         s.historico = [...s.historico, { role: 'user', content: (imagens.length ? '[imagem enviada] ' : '') + bruto.slice(0, 2000) }, { role: 'assistant', content: msg }].slice(-40);
         s.pendentes = []; delete s.erro; delete s.falhas;
         await salvar();
-        await roleta.passarConversa(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, saida.vendedor);
+        await roleta.passarConversa(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, saida.vendedor, { r: R, nome: s.nome, conta: s.conta, fatura: s.fatura });
         return { parar: true };
       }
       if (!resposta && !saida.humano && !saida.encerrar) resposta = 'Só um instante: pode me mandar de novo o que você precisa? ☀️';

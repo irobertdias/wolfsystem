@@ -46,4 +46,31 @@ function marcarDepois(db, ws, canal, numero, chave, log) {
   marcar(db, ws, canal, numero, chave).catch((err) => log && log(numero, 'etiqueta ' + chave + ': ' + err.message));
 }
 
-module.exports = { ETQ, marcar, marcarDepois };
+/** Etiquetas da roleta: "LEAD TRANSFERIDO" + nome do vendedor (ex.: "KEILA"). Tira a de outro vendedor. */
+const COR_VEND = ['#0EA5E9', '#DB2777', '#9333EA', '#059669', '#D97706', '#4F46E5'];
+async function marcarVendedor(db, ws, canal, numero, vendedor, todos = []) {
+  if (!db || !ws || !numero || !vendedor?.nome) return;
+  let q = db.from('atendimentos').select('id').eq('workspace_id', ws).eq('numero', numero).order('created_at', { ascending: false }).limit(1);
+  if (canal) q = q.eq('canal_id', canal);
+  const at = await q; if (at.error) throw at.error; if (!at.data?.length) return;
+  const atId = at.data[0].id;
+  const nomes = todos.map((v) => String(v.nome || '').toUpperCase()).filter(Boolean);
+  const meu = String(vendedor.nome).toUpperCase();
+  const i = Math.max(0, nomes.indexOf(meu));
+  const tId = await idEtiqueta(db, ws, { nome: 'LEAD TRANSFERIDO', cor: '#0D9488', icone: '🔁' });
+  const vId = await idEtiqueta(db, ws, { nome: meu, cor: COR_VEND[i % COR_VEND.length], icone: '👤' });
+  const outros = nomes.filter((n) => n !== meu);
+  if (outros.length) {
+    const r = await db.from('etiquetas').select('id').eq('workspace_id', ws).in('nome', outros);
+    const ids2 = (r.data || []).map((x) => x.id);
+    if (ids2.length) await db.from('atendimento_etiquetas').delete().eq('atendimento_id', atId).in('etiqueta_id', ids2);
+  }
+  for (const id of [tId, vId]) {
+    const ja = await db.from('atendimento_etiquetas').select('atendimento_id').eq('atendimento_id', atId).eq('etiqueta_id', id).limit(1);
+    if (ja.data?.length) continue;
+    const r = await db.from('atendimento_etiquetas').insert({ atendimento_id: atId, etiqueta_id: id });
+    if (r.error && r.error.code !== '23505') throw r.error;
+  }
+}
+
+module.exports = { ETQ, marcar, marcarDepois, marcarVendedor };

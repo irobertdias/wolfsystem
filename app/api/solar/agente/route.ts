@@ -196,6 +196,39 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, proposta_id: id, numero, link: linkSolar(token, origem), link_pdf: `${linkSolar(token, origem)}/pdf`, valida_ate: new Date(validade_ate).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }), atualizada: !!existente, ...resumoIA(r) });
     }
 
+    // Roleta de vendedores: o lead qualificado aparece no CRM Solar no nome do vendedor.
+    // Já tem proposta aberta (da IA à noite)? Passa para o vendedor. Senão cria como LEAD (sem link).
+    if (acao === "lead_vendedor") {
+      const c = b.cliente || {};
+      const tel = fones(c.telefone)[0] || so(c.telefone);
+      const email = String(b.vendedor_email || "").trim().toLowerCase();
+      const vnome = String(b.vendedor_nome || email).slice(0, 60);
+      if (!tel || !email) return NextResponse.json({ ok: false, erro: "telefone e vendedor_email obrigatórios" });
+      const agora = new Date().toISOString();
+      const nota = `Lead transferido para ${vnome} (roleta)`;
+      const aberta = (await propostasDoCliente(ws, tel)).find((p) => !["PERDIDA", "CANCELADA"].includes(p.status_venda || "LEAD"));
+      if (aberta) {
+        const d = dadosSolar(aberta);
+        const { error } = await supabaseServer.from("proposta").update({ vendedor: email, updated_at: agora, dados_customizados: { ...aberta.dados_customizados, solar: { ...d, historico: [...(d.historico || []), { em: agora, nota, por: "ia_solar" }] } } }).eq("id", aberta.id);
+        if (error) throw error;
+        return NextResponse.json({ ok: true, proposta_id: aberta.id, criada: false });
+      }
+      const e = { ...entradaDe(b), linha: linhaDe(cfg, b.linha) };
+      if (!e.consumo_kwh && !e.conta_valor) return NextResponse.json({ ok: false, erro: "sem consumo nem valor da conta" });
+      Object.assign(e, await comDeslocamento(cfg, e, b)); delete (e as any).distancia_erro;
+      const r = calcularSolar(e, cfg);
+      const numero = `SOL-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+      const solar = { numero, entrada: e, resultado: r, canal: "whatsapp_ia", historico: [{ em: agora, etapa: "LEAD", nota: `Lead qualificado pela IA no WhatsApp e transferido para ${vnome} (roleta)`, por: "ia_solar" }] };
+      const { data, error } = await supabaseServer.from("proposta").insert([{
+        workspace_id: ws, data_proposta: agora.slice(0, 10), status_venda: "LEAD", vendedor: email, updated_at: agora,
+        nome: String(c.nome || "Cliente WhatsApp").slice(0, 120), telefone1: tel, cidade: c.cidade || e.cidade || null, estado: (c.uf || r.uf || "").toUpperCase() || null,
+        plano: `${String(r.kwp).replace(".", ",")} kWp`, operadora: r.equip?.painel_marca || cfg.painel_marca, valor_plano: r.preco,
+        dados_customizados: { solar, criado_por: "ia_solar" },
+      }]).select("id").single();
+      if (error) throw error;
+      return NextResponse.json({ ok: true, proposta_id: (data as any).id, criada: true });
+    }
+
     // Aviso interno (agendador do servidor): proposta enviada sem resposta do cliente.
     if (acao === "sem_resposta") {
       const id = Number(b.proposta_id);

@@ -119,10 +119,20 @@ function fichaNoite(snap, st) {
 }
 
 /** Trava a IA e deixa a conversa aberta no Wolf com o vendedor. */
-async function passarConversa(db, ws, canalId, numero, v) {
+async function passarConversa(db, ws, canalId, numero, v, extra = {}) {
   if (SECO) return;
   const upd = { bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, updated_at: new Date().toISOString(), ...(v.email ? { atendente: v.email, status: 'aberto' } : {}) };
   try { await db.from('atendimentos').update(upd).eq('workspace_id', ws).eq('canal_id', canalId).eq('numero', numero).neq('status', 'resolvido'); } catch (e) { console.error('[Roleta] passar conversa:', e.message); }
+  // Etiquetas "LEAD TRANSFERIDO" + nome do vendedor na conversa.
+  try { await require('./etiquetas.cjs').marcarVendedor(db, ws, canalId, numero, v, vendedoresDe(extra.r || {})); } catch (e) { console.error('[Roleta] etiquetas:', e.message); }
+  // Lead no CRM Solar no nome do vendedor (cria como LEAD ou passa a proposta da IA para ele).
+  try {
+    const conta = extra.conta || {};
+    const consumo = Number(conta.consumo_kwh) || Number(extra.fatura?.media_kwh) || undefined;
+    const r = await fetch(API + '/api/solar/agente', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-wolf-internal-secret': SEGREDO() }, body: JSON.stringify({ workspaceId: ws, acao: 'lead_vendedor', ...conta, ...(consumo ? { consumo_kwh: consumo } : {}), cliente: { nome: extra.nome, telefone: so(numero), cidade: conta.cidade, uf: conta.uf }, vendedor_email: v.email, vendedor_nome: v.nome }), signal: AbortSignal.timeout(45000) });
+    const j = await r.json().catch(() => ({}));
+    console.log('[Roleta] CRM', numero, '→', v.nome, j.ok ? (j.criada ? 'lead criado #' + j.proposta_id : 'proposta #' + j.proposta_id + ' passada') : 'FALHOU ' + (j.erro || r.status));
+  } catch (e) { console.error('[Roleta] CRM:', e.message); }
 }
 
 /** Chamado pelo tick (~5 min): roleta das 08h e relatório das 19h. */
@@ -149,7 +159,7 @@ async function tick(db) {
           const st = await statusPropostas(ws, snap.numero);
           const v = sortearERegistrar(ws, r, { numero: snap.numero, nome: snap.nome, origem: 'noite' });
           const env = await enviarTexto(ws, cid, v.whatsapp, fichaNoite(snap, st));
-          await passarConversa(db, ws, cid, snap.numero, v);
+          await passarConversa(db, ws, cid, snap.numero, v, { r, nome: snap.nome, conta: snap.conta, fatura: snap.fatura });
           console.log('[Roleta] noite →', v.nome, snap.numero, env.ok ? 'enviado' : 'FALHOU ' + env.erro);
         } catch (er) { console.error('[Roleta] noite', snap.numero, er.message); }
       }
