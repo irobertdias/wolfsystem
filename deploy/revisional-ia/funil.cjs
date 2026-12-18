@@ -179,6 +179,64 @@ async function passoDados({ apiKey, modelo = 'gpt-4.1', nomeIA = 'Júlia', empre
   } finally { clearTimeout(t); }
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// EMPRÉSTIMO (pedido do usuário em 18/12): não desqualifica na hora.
+//   pergunta o valor total do empréstimo → a parcela →
+//   parcela ≥ R$ 1.000 = Qualificado (roleta) · abaixo = DESQUALIFICADO e encerra (padrão de sempre).
+// ═══════════════════════════════════════════════════════════════════════
+const PARCELA_MIN_EMPRESTIMO = 1000;
+/** "R$ 1.250,00" | "1250" | "1,2 mil" | "mil e duzentos" → número (0 se não der). */
+function valorReais(v) {
+  if (typeof v === 'number') return v;
+  let t = String(v || '').toLowerCase().replace(/r\$|\s+/g, ' ').trim();
+  if (!t) return 0;
+  const mil = /mil/.test(t);
+  const m = t.match(/\d[\d.,]*/);
+  if (!m) return mil ? 1000 : 0;
+  let s = m[0];
+  if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/\.\d{1,2}$/.test(s) && !/\.\d{3}/.test(s)) s = s.replace(/,/g, '');
+  else s = s.replace(/[.,]/g, '');
+  let n = Number(s) || 0;
+  if (mil && n < 1000) n *= 1000;
+  return n;
+}
+function perguntaEmprestimo(f) {
+  if (!String(f?.valor_financiado || '').trim()) return 'Entendi! E qual foi o valor total do empréstimo?';
+  return 'E quanto é a parcela desse empréstimo hoje?';
+}
+async function passoEmprestimo({ apiKey, modelo = 'gpt-4.1', nomeIA = 'Júlia', empresa = '', funil, historico, texto }) {
+  const sistema = [
+    `Você é a ${nomeIA}${empresa ? ', da ' + empresa : ''}, escritório que REVISA contratos que a pessoa JÁ TEM (tira juros abusivos e baixa a parcela).`,
+    'O cliente disse que tem um EMPRÉSTIMO. Você colhe, UMA PERGUNTA POR MENSAGEM, nesta ordem, pulando o que já sabe:',
+    '  valor total do empréstimo (quanto pegou) → valor da parcela hoje.',
+    'JEITO: como pessoa no WhatsApp, simpática, mensagens CURTAS (até ~15 palavras), sem listas, no máximo 1 emoji, sem repetir o que ele disse.',
+    'Se ele perguntar algo (preço, como funciona, se é golpe), responda em meia frase (análise sem compromisso; valores quem passa é o especialista) e siga com a pergunta.',
+    'NUNCA faça simulação, cálculo nem promessa de valor. NUNCA diga se ele vai ou não ser atendido.',
+    'Se ele não souber, peça "mais ou menos"; se mesmo assim não souber, marque "nao_sabe" no campo.',
+    'Se na verdade for FINANCIAMENTO de veículo/imóvel/máquinas, marque "financiamento" com o tipo.',
+    `O QUE JÁ SEI: ${JSON.stringify(funil || {})}`,
+    'Responda SÓ JSON: {"mensagem":"texto para o cliente (a próxima pergunta)","valor_financiado":"como ele escreveu","parcela":"como ele escreveu","parcela_reais":0,"banco":"","financiamento":"veiculo|imovel|maquinas|"}',
+    'parcela_reais = valor da parcela em reais, só número (ex.: "mil e duzentos" → 1200); 0 se não informou.',
+  ].join('\n');
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 45000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: modelo, temperature: 0.4, response_format: { type: 'json_object' },
+        messages: [{ role: 'system', content: sistema }, ...(historico || []).slice(-14), { role: 'user', content: texto || '(sem texto)' }] }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j?.error?.message || 'OpenAI ' + r.status);
+    const o = JSON.parse(j.choices[0].message.content || '{}');
+    const limpa = (v) => String(v ?? '').trim().slice(0, 120);
+    return { mensagem: String(o.mensagem || '').trim(), valor_financiado: limpa(o.valor_financiado), parcela: limpa(o.parcela),
+      parcela_reais: Number(o.parcela_reais) || 0, banco: limpa(o.banco),
+      financiamento: ['veiculo', 'imovel', 'maquinas'].includes(o.financiamento) ? o.financiamento : '' };
+  } finally { clearTimeout(t); }
+}
+
 /** Pergunta fixa do que falta (reserva, se a IA não escrever nada). */
 function perguntaDoQueFalta(f) {
   const k = faltamDados(f)[0];
@@ -286,4 +344,5 @@ async function lembreteTipo({ historico, n = 1, total = 4, nomeCliente } = {}) {
 }
 
 module.exports = { lembreteTipo, passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO, saudacaoUnica, classificarTipo,
-  saudacaoQualifica, passoDados, faltamDados, perguntaDoQueFalta, responderAntesDoTipo };
+  saudacaoQualifica, passoDados, faltamDados, perguntaDoQueFalta, responderAntesDoTipo,
+  passoEmprestimo, perguntaEmprestimo, valorReais, PARCELA_MIN_EMPRESTIMO, primeiroNome };

@@ -406,7 +406,14 @@ module.exports = function criar({ ctx, log, previous }) {
         s.pendentes = [];
         if (lemb && s.etq_qualif !== 'semi' && !s.encerrado) {
           let msg = '';
-          try { msg = await fu.lembreteTipo({ historico: s.historico, n: Number(lemb[1]), total: Number(lemb[2]), nomeCliente: s.funil?.nome || nomeContato }); } catch (e) { log(meta.numero, 'funil qualifica lembrete: ' + e.message); }
+          if (s.funil?.tipo === 'emprestimo') {
+            // EMPRÉSTIMO (18/12): o lembrete repete a pergunta do valor/parcela, não "carro ou casa".
+            const nm = fu.primeiroNome ? fu.primeiroNome(s.funil?.nome || nomeContato) : '';
+            msg = Number(lemb[1]) >= Number(lemb[2])
+              ? `${nm ? nm + ', n' : 'N'}ão quero te encher 🙂 Quando quiser ver se dá pra baixar a parcela do seu empréstimo, é só me chamar aqui.`
+              : `${nm ? nm + ', c' : 'C'}onseguiu ver minha mensagem? 😊 ${fu.perguntaEmprestimo(s.funil).replace(/^Entendi! /, '')}`;
+          }
+          else try { msg = await fu.lembreteTipo({ historico: s.historico, n: Number(lemb[1]), total: Number(lemb[2]), nomeCliente: s.funil?.nome || nomeContato }); } catch (e) { log(meta.numero, 'funil qualifica lembrete: ' + e.message); }
           if (!msg) msg = 'Conseguiu ver minha mensagem? 😊 Hoje você paga financiamento de carro ou de casa?';
           await enviar(msg);
           s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
@@ -419,8 +426,8 @@ module.exports = function criar({ ctx, log, previous }) {
       const textoIA = bruto.replace(/\[(?:img|file):[^\]\r\n]+\]/gi, '(mandou uma foto/arquivo)').slice(0, 1500);
       s.funil = s.funil || {};
       const fila = nicho.fila || f.nos.find((n) => n.tipo === 'transferir')?.dados?.fila;
-      const fimDesq = async (motivo) => {
-        const msg = 'Entendi! Aqui a gente trabalha só com revisão de financiamento, então não consigo te ajudar com esse caso. Obrigada pelo contato! 😊';
+      const fimDesq = async (motivo, texto) => {
+        const msg = texto || 'Entendi! Aqui a gente trabalha só com revisão de financiamento, então não consigo te ajudar com esse caso. Obrigada pelo contato! 😊';
         await enviar(msg);
         s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
         s.etq_qualif = 'desq'; s.encerrado = true; s.desqualificado = motivo; s.pendentes = []; await salvar();
@@ -450,6 +457,50 @@ module.exports = function criar({ ctx, log, previous }) {
       s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }].slice(-40);
       s.pendentes = [];
 
+      // EMPRÉSTIMO (pedido do usuário em 18/12): pergunta o valor total e a parcela.
+      //   parcela ≥ R$ 1.000 → Qualificado (roleta) · abaixo → DESQUALIFICADO e encerra.
+      const faseEmprestimo = async () => {
+        let r;
+        try { r = await fu.passoEmprestimo({ apiKey, modelo: assistente.modelo || 'gpt-4.1', nomeIA, empresa, funil: s.funil, historico: s.historico.slice(0, -1), texto: textoIA }); }
+        catch (e) { log(meta.numero, 'funil empréstimo: ' + e.message); r = null; }
+        if (r?.financiamento) {
+          // era financiamento: segue o funil normal (Semi + explicação)
+          s.funil.tipo = r.financiamento; s.etq_qualif = 'semi'; s.semi_em = new Date().toISOString();
+          etq().marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'semi', log);
+          for (const b of fu.EXPLICACAO) await enviar(b);
+          s.funil.explicou = true;
+          s.historico = [...s.historico, { role: 'assistant', content: fu.EXPLICACAO.join('\n\n') }].slice(-40);
+          await salvar();
+          log(meta.numero, 'funil empréstimo: na verdade é financiamento (' + r.financiamento + ') → Semi');
+          return { aguardarInput: true };
+        }
+        if (r) { for (const k of ['valor_financiado', 'parcela', 'banco']) if (r[k]) s.funil[k] = r[k]; if (r.parcela && r.parcela_reais > 0) s.funil.parcela_reais = r.parcela_reais; }
+        const parc = String(s.funil.parcela || '').trim();
+        const p = parc && !/nao_sabe/i.test(parc) ? (Number(s.funil.parcela_reais) || fu.valorReais(parc)) : 0;
+        if (p > 0) {
+          log(meta.numero, `funil empréstimo: parcela R$ ${p} (total ${s.funil.valor_financiado || '?'})`);
+          if (p >= fu.PARCELA_MIN_EMPRESTIMO) return qualificar();
+          return fimDesq('empréstimo com parcela abaixo de R$ ' + fu.PARCELA_MIN_EMPRESTIMO,
+            'Entendi! Pra empréstimo com essa parcela a revisão não compensa pra você, então não consigo te ajudar nesse caso. Obrigada pelo contato! 😊');
+        }
+        // não sabe a parcela nem "mais ou menos": o especialista confere com ele
+        let msg = r?.mensagem || fu.perguntaEmprestimo(s.funil);
+        if (/nao_sabe/i.test(parc)) {
+          if (s.funil.pediu_aprox) { log(meta.numero, 'funil empréstimo: não sabe a parcela → especialista'); return qualificar(); }
+          s.funil.pediu_aprox = true; delete s.funil.parcela;
+          msg = 'Tranquilo! E mais ou menos, quanto fica a parcela por mês?';
+        }
+        await enviar(msg);
+        s.historico = [...s.historico, { role: 'assistant', content: msg }].slice(-40);
+        await salvar();
+        log(meta.numero, 'funil empréstimo: dados ' + JSON.stringify(s.funil));
+        return { aguardarInput: true };
+      };
+      if (s.funil.tipo === 'emprestimo') {
+        if (anexo) { s.funil.doc = true; return qualificar(); }
+        return faseEmprestimo();
+      }
+
       // FASE 1: ainda não sabe se é financiamento.
       if (s.etq_qualif !== 'semi') {
         let tipo = anexo ? 'financiamento' : 'indefinido';
@@ -458,7 +509,12 @@ module.exports = function criar({ ctx, log, previous }) {
           try { tipo = await fu.classificarTipo({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: s.apresentou ? ultima : null, resposta: textoIA }); }
           catch (e) { log(meta.numero, 'funil qualifica: ' + e.message); return { aguardarInput: true }; }
         }
-        if (tipo === 'emprestimo' || tipo === 'nao_tem') return fimDesq(tipo === 'emprestimo' ? 'empréstimo' : 'não tem financiamento');
+        if (tipo === 'emprestimo') {
+          s.apresentou = true; s.funil.tipo = 'emprestimo'; s.etq_qualif = 'emprestimo';
+          log(meta.numero, 'funil qualifica: empréstimo → pergunta valor e parcela');
+          return faseEmprestimo();
+        }
+        if (tipo === 'nao_tem') return fimDesq('não tem financiamento');
         if (tipo === 'indefinido') {
           let msg;
           if (!s.apresentou) msg = fu.saudacaoQualifica({ nomeIA, empresa, saudacao: saudacao() });
@@ -495,7 +551,14 @@ module.exports = function criar({ ctx, log, previous }) {
       try { r = await fu.passoDados({ apiKey, modelo: assistente.modelo || 'gpt-4.1', nomeIA, empresa, funil: s.funil, historico: s.historico.slice(0, -1), texto: textoIA }); }
       catch (e) { log(meta.numero, 'funil qualifica: ' + e.message); r = null; }
       if (r) {
-        if (r.emprestimo) return fimDesq('empréstimo');
+        if (r.emprestimo) {
+          // revelou que é empréstimo: sai do Semi e vai para as perguntas do empréstimo (18/12)
+          s.funil.tipo = 'emprestimo'; s.etq_qualif = 'emprestimo';
+          for (const k of ['parcela', 'valor_financiado', 'banco']) if (r[k]) s.funil[k] = r[k];
+          await salvar();
+          log(meta.numero, 'funil qualifica: revelou empréstimo → pergunta valor e parcela');
+          return faseEmprestimo();
+        }
         if (r.mcmv) return fimDesq('mcmv');
         for (const k of ['tipo', 'banco', 'parcela', 'valor_financiado', 'prazo']) if (r[k]) s.funil[k] = r[k];
       }
