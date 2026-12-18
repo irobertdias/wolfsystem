@@ -124,7 +124,7 @@ async function passarConversa(db, ws, canalId, numero, v, extra = {}) {
   const upd = { bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, updated_at: new Date().toISOString(), ...(v.email ? { atendente: v.email, status: 'aberto' } : {}) };
   try { await db.from('atendimentos').update(upd).eq('workspace_id', ws).eq('canal_id', canalId).eq('numero', numero).neq('status', 'resolvido'); } catch (e) { console.error('[Roleta] passar conversa:', e.message); }
   // Etiquetas "LEAD TRANSFERIDO" + nome do vendedor na conversa.
-  try { await require('./etiquetas.cjs').marcarVendedor(db, ws, canalId, numero, v, vendedoresDe(extra.r || {})); } catch (e) { console.error('[Roleta] etiquetas:', e.message); }
+  try { const arqE = require.resolve('./etiquetas.cjs'); if (!require(arqE).marcarVendedor) delete require.cache[arqE]; await require(arqE).marcarVendedor(db, ws, canalId, numero, v, vendedoresDe(extra.r || {})); } catch (e) { console.error('[Roleta] etiquetas:', e.message); }
   // Lead no CRM Solar no nome do vendedor (cria como LEAD ou passa a proposta da IA para ele).
   try {
     const conta = extra.conta || {};
