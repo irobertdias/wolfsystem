@@ -483,10 +483,11 @@ module.exports = function criar({ ctx, log, previous }) {
           return fimDesq('empréstimo com parcela abaixo de R$ ' + fu.PARCELA_MIN_EMPRESTIMO,
             'Entendi! Pra empréstimo com essa parcela a revisão não compensa pra você, então não consigo te ajudar nesse caso. Obrigada pelo contato! 😊');
         }
-        // não sabe a parcela nem "mais ou menos": o especialista confere com ele
+        // não sabe a parcela nem "mais ou menos": DESQUALIFICADO (usuário, 18/12)
         let msg = r?.mensagem || fu.perguntaEmprestimo(s.funil);
         if (/nao_sabe/i.test(parc)) {
-          if (s.funil.pediu_aprox) { log(meta.numero, 'funil empréstimo: não sabe a parcela → especialista'); return qualificar(); }
+          if (s.funil.pediu_aprox) return fimDesq('empréstimo sem saber a parcela',
+            'Entendi! Sem o valor da parcela não consigo seguir com a análise do seu empréstimo. Obrigada pelo contato! 😊');
           s.funil.pediu_aprox = true; delete s.funil.parcela;
           msg = 'Tranquilo! E mais ou menos, quanto fica a parcela por mês?';
         }
