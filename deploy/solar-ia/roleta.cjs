@@ -68,7 +68,7 @@ async function enviarTexto(ws, canalId, numero, texto) {
 }
 
 const brl = (n) => 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-const foneTxt = (x) => { const d = sem55(x); return d.length === 11 ? `${d.slice(0, 2)} ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `${d.slice(0, 2)} ${d.slice(2, 6)}-${d.slice(6)}` : d; };
+const foneTxt = (x) => { let d = sem55(x); /* celular salvo sem o nono dígito */ if (d.length === 10 && /[6-9]/.test(d[2])) d = d.slice(0, 2) + '9' + d.slice(2); return d.length === 11 ? `${d.slice(0, 2)} ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `${d.slice(0, 2)} ${d.slice(2, 6)}-${d.slice(6)}` : d; };
 function faturaTxt(conta = {}, fatura, sim) {
   const valor = Number(fatura?.valor_total) || Number(conta.conta_valor) || 0;
   const kwh = Number(fatura?.media_kwh) || Number(conta.consumo_kwh) || 0;
