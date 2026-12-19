@@ -1,11 +1,12 @@
 'use strict';
 // ROLETA-VENDEDORES (Prime, 18/12/2026)
-// 08h–19h: a IA só qualifica (Goiás + conta/consumo + nome) e passa o lead, na roleta, para um vendedor.
+// Horário comercial (20/12): seg–sex 08h–20h, sáb e dom 08h–18h. Nele a IA só qualifica
+//          (Goiás + conta/consumo + nome) e passa o lead, na roleta, para um vendedor.
 //          O vendedor recebe a ficha no WhatsApp dele e chama o cliente do próprio número.
-// 19h–08h: a IA faz o atendimento completo; os leads da noite ficam guardados e, às 08h,
+// Fora dele: a IA faz o atendimento completo; os leads ficam guardados e, às 08h do dia seguinte,
 //          vão na roleta para os vendedores com o relatório completo.
-// 19h: relatório do dia (quantos leads cada vendedor recebeu) para o WhatsApp de avisos.
-// Config no bloco Nicho do fluxo: nicho.roleta = { ativo, vendedores:[{nome,whatsapp,email}], inicio:8, fim:19, relatorio_hora:19, canal_id }
+// No fim do expediente (20h / 18h): relatório do dia para o WhatsApp de avisos.
+// Config no bloco Nicho do fluxo: nicho.roleta = { ativo, vendedores:[{nome,whatsapp,email}], inicio:8, fim:20, fim_fds:18, canal_id }
 const fs = require('fs');
 const path = require('path');
 
@@ -28,20 +29,26 @@ function agoraSP() {
   return { h: Number(p.hour), m: Number(p.minute), dia: `${p.year}-${p.month}-${p.day}`, dow };
 }
 /** Dias da roleta (0=dom … 6=sáb). Padrão: segunda a sexta. Sábado e domingo a IA atende tudo sozinha (19/12). */
-const diasDe = (r) => (Array.isArray(r?.dias) && r.dias.length ? r.dias.map(Number) : [1, 2, 3, 4, 5]);
+// 20/12: roleta todos os dias — segunda a sexta 8h–20h (inicio/fim), sábado e domingo 8h–18h (inicio_fds/fim_fds).
+const diasDe = (r) => (Array.isArray(r?.dias) && r.dias.length ? r.dias.map(Number) : [0, 1, 2, 3, 4, 5, 6]);
 const diaUtil = (r) => diasDe(r).includes(agoraSP().dow);
 const cfgOk = (r) => !!(r && r.ativo && Array.isArray(r.vendedores) && r.vendedores.filter((v) => so(v.whatsapp).length >= 10).length);
 const vendedoresDe = (r) => (r.vendedores || []).filter((v) => so(v.whatsapp).length >= 10);
-const inicio = (r) => Number.isFinite(Number(r.inicio)) ? Number(r.inicio) : 8;
-const fim = (r) => Number.isFinite(Number(r.fim)) ? Number(r.fim) : 19;
+const fds = (dow) => dow === 0 || dow === 6;
+const num = (x, pad) => (x !== undefined && x !== null && x !== '' && Number.isFinite(Number(x)) ? Number(x) : pad);
+const inicio = (r, dow = agoraSP().dow) => fds(dow) ? num(r.inicio_fds, num(r.inicio, 8)) : num(r.inicio, 8);
+const fim = (r, dow = agoraSP().dow) => fds(dow) ? num(r.fim_fds, 18) : num(r.fim, 20);
 /** Horário comercial: a IA só qualifica e passa para o vendedor. */
 function horarioComercial(r) { if (!cfgOk(r) || !diaUtil(r)) return false; const { h } = agoraSP(); return h >= inicio(r) && h < fim(r); }
-/** Texto do horário humano para a IA e a saudação: "de segunda a sexta, das 8h às 19h". */
+/** Texto do horário humano: "de segunda a sexta, das 8h às 20h, e sábado e domingo, das 8h às 18h". */
 function horarioTxt(r) {
   const d = diasDe(r).slice().sort();
   const nomes = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
-  const dias = d.join() === '1,2,3,4,5' ? 'de segunda a sexta' : d.map((x) => nomes[x]).join(', ');
-  return `${dias}, das ${inicio(r)}h às ${fim(r)}h`;
+  const uteis = d.filter((x) => !fds(x)), fim_ = d.filter(fds);
+  const partes = [];
+  if (uteis.length) partes.push(`${uteis.join() === '1,2,3,4,5' ? 'de segunda a sexta' : uteis.map((x) => nomes[x]).join(', ')}, das ${inicio(r, 1)}h às ${fim(r, 1)}h`);
+  if (fim_.length) partes.push(`${fim_.length === 2 ? 'sábado e domingo' : nomes[fim_[0]]}, das ${inicio(r, 6)}h às ${fim(r, 6)}h`);
+  return partes.join(', e ');
 }
 /** Números que recebem os avisos da empresa (fin_config.config.solar.dono_whatsapp). */
 async function donos(db, ws) {
@@ -147,7 +154,7 @@ function fichaNoite(snap, st) {
 async function passarConversa(db, ws, canalId, numero, v, extra = {}) {
   if (SECO) return;
   const upd = { bloqueado_ia: true, bloqueado_fluxo: true, bloqueado_typebot: true, updated_at: new Date().toISOString(), ...(v.email ? { atendente: v.email, status: 'aberto' } : {}) };
-  try { await db.from('atendimentos').update(upd).eq('workspace_id', ws).eq('canal_id', canalId).eq('numero', numero).neq('status', 'resolvido'); } catch (e) { console.error('[Roleta] passar conversa:', e.message); }
+  try { if (extra.atendimento_id) await db.from('atendimentos').update(upd).eq('id', extra.atendimento_id); else await db.from('atendimentos').update(upd).eq('workspace_id', ws).eq('canal_id', canalId).eq('numero', numero).neq('status', 'resolvido'); } catch (e) { console.error('[Roleta] passar conversa:', e.message); }
   // Etiquetas "LEAD TRANSFERIDO" + nome do vendedor na conversa.
   try { const arqE = require.resolve('./etiquetas.cjs'); if (!require(arqE).marcarVendedor) delete require.cache[arqE]; await require(arqE).marcarVendedor(db, ws, canalId, numero, v, vendedoresDe(extra.r || {})); } catch (e) { console.error('[Roleta] etiquetas:', e.message); }
   // Lead no CRM Solar no nome do vendedor (cria como LEAD ou passa a proposta da IA para ele).
@@ -181,8 +188,9 @@ async function tick(db) {
       for (const snap of pend) {
         const cid = snap.canal_id || canal;
         try {
-          const at = await db.from('atendimentos').select('status,atendente,nome').eq('workspace_id', ws).eq('canal_id', cid).eq('numero', snap.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
-          if (at.data && (at.data.status === 'resolvido' || (at.data.atendente && at.data.atendente !== 'BOT'))) { const e2 = lerEstado(); delete doWs(e2, ws).noite[chave(snap.numero)]; gravarEstado(e2); console.log('[Roleta] noite: já com humano/resolvido', snap.numero); continue; }
+          const at = await db.from('atendimentos').select('id,status,atendente,nome').eq('workspace_id', ws).eq('canal_id', cid).eq('numero', snap.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
+          // encerrado pelo robô ainda vai para o vendedor (reabre a conversa); só pula se um humano já pegou
+          if (at.data && at.data.atendente && at.data.atendente !== 'BOT') { const e2 = lerEstado(); delete doWs(e2, ws).noite[chave(snap.numero)]; gravarEstado(e2); console.log('[Roleta] noite: já com humano', snap.numero); continue; }
           // sem nome guardado: usa o nome do contato no WhatsApp (se não for só número)
           if (!snap.nome && at.data?.nome && !/^\+?\d[\d\s()-]*$/.test(at.data.nome)) snap.nome = String(at.data.nome).trim().slice(0, 80);
           const st = await statusPropostas(ws, snap.numero);
@@ -190,14 +198,14 @@ async function tick(db) {
           const fn = fichaNoite(snap, st);
           const env = await enviarTexto(ws, cid, v.whatsapp, fn);
           await espelho(db, ws, cid, v, fn);
-          await passarConversa(db, ws, cid, snap.numero, v, { r, nome: snap.nome, conta: snap.conta, fatura: snap.fatura });
+          await passarConversa(db, ws, cid, snap.numero, v, { r, nome: snap.nome, conta: snap.conta, fatura: snap.fatura, atendimento_id: at.data?.id });
           console.log('[Roleta] noite →', v.nome, snap.numero, env.ok ? 'enviado' : 'FALHOU ' + env.erro);
         } catch (er) { console.error('[Roleta] noite', snap.numero, er.message); }
       }
     }
     // 19h: relatório do dia
     e = lerEstado(); w = doWs(e, ws);
-    const horaRel = Number.isFinite(Number(r.relatorio_hora)) ? Number(r.relatorio_hora) : fim(r);
+    const horaRel = fim(r); // fim do expediente do dia: 20h nos dias úteis, 18h no sábado e domingo
     if (h >= horaRel && w.relatorio !== dia) {
       w.relatorio = dia; gravarEstado(e);
       const hoje = (w.transferidos || []).filter((x) => x.dia === dia);
