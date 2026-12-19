@@ -185,6 +185,8 @@ async function passoDados({ apiKey, modelo = 'gpt-4.1', nomeIA = 'Júlia', empre
 //   parcela ≥ R$ 1.000 = Qualificado (roleta) · abaixo = DESQUALIFICADO e encerra (padrão de sempre).
 // ═══════════════════════════════════════════════════════════════════════
 const PARCELA_MIN_EMPRESTIMO = 1000;
+// Consignado / INSS / pensionista / servidor / CLT: juros já baixos, não faz revisional (usuário, 19/12).
+const RE_CONSIGNADO = /consign|\binss\b|pension|aposentad|desconto em folha|folha de pagamento|servidor p[uú]blico|\bclt\b|siape/i;
 /** "R$ 1.250,00" | "1250" | "1,2 mil" | "mil e duzentos" → número (0 se não der). */
 function valorReais(v) {
   if (typeof v === 'number') return v;
@@ -215,8 +217,10 @@ async function passoEmprestimo({ apiKey, modelo = 'gpt-4.1', nomeIA = 'Júlia', 
     'NUNCA faça simulação, cálculo nem promessa de valor. NUNCA diga se ele vai ou não ser atendido.',
     'Se ele não souber, peça "mais ou menos"; se mesmo assim não souber, marque "nao_sabe" no campo.',
     'Se na verdade for FINANCIAMENTO de veículo/imóvel/máquinas, marque "financiamento" com o tipo.',
+    'CONSIGNADO: se o empréstimo (ou algum deles) for consignado, desconto em folha, INSS, aposentado, pensionista, servidor público ou CLT/consignado privado, marque "consignado": true (esses não entram: os juros já são baixos). Arquivo com "consignado" no nome também conta.',
+    'Vários empréstimos: pergunte a parcela do MAIOR deles; parcela_reais = a maior parcela de um empréstimo só (não some).',
     `O QUE JÁ SEI: ${JSON.stringify(funil || {})}`,
-    'Responda SÓ JSON: {"mensagem":"texto para o cliente (a próxima pergunta)","valor_financiado":"como ele escreveu","parcela":"como ele escreveu","parcela_reais":0,"banco":"","financiamento":"veiculo|imovel|maquinas|"}',
+    'Responda SÓ JSON: {"mensagem":"texto para o cliente (a próxima pergunta)","valor_financiado":"como ele escreveu","parcela":"como ele escreveu","parcela_reais":0,"banco":"","financiamento":"veiculo|imovel|maquinas|","consignado":false}',
     'parcela_reais = valor da parcela em reais, só número (ex.: "mil e duzentos" → 1200); 0 se não informou.',
   ].join('\n');
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 45000);
@@ -233,7 +237,8 @@ async function passoEmprestimo({ apiKey, modelo = 'gpt-4.1', nomeIA = 'Júlia', 
     const limpa = (v) => String(v ?? '').trim().slice(0, 120);
     return { mensagem: String(o.mensagem || '').trim(), valor_financiado: limpa(o.valor_financiado), parcela: limpa(o.parcela),
       parcela_reais: Number(o.parcela_reais) || 0, banco: limpa(o.banco),
-      financiamento: ['veiculo', 'imovel', 'maquinas'].includes(o.financiamento) ? o.financiamento : '' };
+      financiamento: ['veiculo', 'imovel', 'maquinas'].includes(o.financiamento) ? o.financiamento : '',
+      consignado: o.consignado === true };
   } finally { clearTimeout(t); }
 }
 
@@ -345,4 +350,4 @@ async function lembreteTipo({ historico, n = 1, total = 4, nomeCliente } = {}) {
 
 module.exports = { lembreteTipo, passo, juntar, decidir, falta, prontoParaExplicar, EXPLICACAO, saudacaoUnica, classificarTipo,
   saudacaoQualifica, passoDados, faltamDados, perguntaDoQueFalta, responderAntesDoTipo,
-  passoEmprestimo, perguntaEmprestimo, valorReais, PARCELA_MIN_EMPRESTIMO, primeiroNome };
+  passoEmprestimo, perguntaEmprestimo, valorReais, PARCELA_MIN_EMPRESTIMO, RE_CONSIGNADO, primeiroNome };

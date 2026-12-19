@@ -460,9 +460,16 @@ module.exports = function criar({ ctx, log, previous }) {
       // EMPRÉSTIMO (pedido do usuário em 18/12): pergunta o valor total e a parcela.
       //   parcela ≥ R$ 1.000 → Qualificado (roleta) · abaixo → DESQUALIFICADO e encerra.
       const faseEmprestimo = async () => {
+        // CONSIGNADO / INSS / pensionista / servidor / CLT: juros já baixos → DESQUALIFICADO (usuário, 19/12).
+        const desqConsignado = () => fimDesq('empréstimo consignado',
+          'Entendi! Empréstimo consignado já tem juros bem baixos, então a revisão não compensa pra você. Obrigada pelo contato! 😊');
+        if (fu.RE_CONSIGNADO.test(bruto)) return desqConsignado();
+        // arquivo: a IA vê o nome (ex.: "extrato_emprestimo_consignado.pdf"), mas o arquivo sozinho não qualifica
+        const textoE = bruto.replace(/\[(?:img|file):([^\]\r\n]+)\]/gi, (_, n) => `(mandou o arquivo ${String(n).split('/').pop()})`).slice(0, 1500);
         let r;
-        try { r = await fu.passoEmprestimo({ apiKey, modelo: assistente.modelo || 'gpt-4.1', nomeIA, empresa, funil: s.funil, historico: s.historico.slice(0, -1), texto: textoIA }); }
+        try { r = await fu.passoEmprestimo({ apiKey, modelo: assistente.modelo || 'gpt-4.1', nomeIA, empresa, funil: s.funil, historico: s.historico.slice(0, -1), texto: textoE }); }
         catch (e) { log(meta.numero, 'funil empréstimo: ' + e.message); r = null; }
+        if (r?.consignado) return desqConsignado();
         if (r?.financiamento) {
           // era financiamento: segue o funil normal (Semi + explicação)
           s.funil.tipo = r.financiamento; s.etq_qualif = 'semi'; s.semi_em = new Date().toISOString();
@@ -498,7 +505,7 @@ module.exports = function criar({ ctx, log, previous }) {
         return { aguardarInput: true };
       };
       if (s.funil.tipo === 'emprestimo') {
-        if (anexo) { s.funil.doc = true; return qualificar(); }
+        if (anexo) s.funil.doc = true; // no empréstimo, arquivo não qualifica sozinho: precisa da parcela (19/12)
         return faseEmprestimo();
       }
 
