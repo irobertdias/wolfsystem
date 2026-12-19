@@ -196,6 +196,17 @@ export function DashboardSection() {
     return filas.filter(f => equipeFiltro === "todas" || (f.equipe_id || "") === equipeFiltro);
   }, [filas, equipeFiltro]);
 
+  // 🏷️ Etiquetas numeradas ("VENDA REALIZADA 055IAVEND", "… 056IAVEND") viram um grupo só
+  // ("VENDA REALIZADA"). Agrupa quando 2+ etiquetas têm o mesmo nome tirando o código final com número.
+  const grupoEtiqueta = useMemo(() => {
+    const base = (nome: string) => nome.trim().replace(/[\s\-_#:]+[A-Za-z]*\d[\w\-]*$/, "").trim();
+    const contagem: Record<string, number> = {};
+    etiquetas.forEach(e => { const b = base(e.nome || ""); if (b && b !== (e.nome || "").trim()) contagem[b] = (contagem[b] || 0) + 1; });
+    const map: Record<string, string> = {}; // etiqueta id → chave do grupo "g:BASE"
+    etiquetas.forEach(e => { const b = base(e.nome || ""); if (b && (contagem[b] || 0) >= 2) map[String(e.id)] = `g:${b}`; });
+    return map;
+  }, [etiquetas]);
+
   const atendimentosFiltrados = useMemo(() => {
     return atendimentos.filter(a => {
       const dt = new Date(a.created_at);
@@ -208,27 +219,31 @@ export function DashboardSection() {
       if (atendenteFiltro !== "todos" && (a.atendente || "") !== atendenteFiltro) return false;
       if (etiquetaFiltro !== "todas") {
         const ids = etqPorAtendimento[a.id] || [];
-        if (etiquetaFiltro === "sem" ? ids.length > 0 : !ids.includes(Number(etiquetaFiltro))) return false;
+        if (etiquetaFiltro === "sem" ? ids.length > 0 : etiquetaFiltro.startsWith("g:") ? !ids.some(id => grupoEtiqueta[String(id)] === etiquetaFiltro) : !ids.includes(Number(etiquetaFiltro))) return false;
       }
       return true;
     });
-  }, [atendimentos, dataInicio, dataFim, canalFiltro, equipeFiltro, filaParaEquipe, filaFiltro, atendenteFiltro, etiquetaFiltro, etqPorAtendimento]);
+  }, [atendimentos, dataInicio, dataFim, canalFiltro, equipeFiltro, filaParaEquipe, filaFiltro, atendenteFiltro, etiquetaFiltro, etqPorAtendimento, grupoEtiqueta]);
 
-  // 🏷️ Contagem por etiqueta (um lead com 2 etiquetas conta nas 2)
+  // 🏷️ Contagem por etiqueta (um lead com 2 etiquetas conta nas 2; no grupo conta 1 vez)
   const porEtiqueta = useMemo(() => {
     const map: Record<string, number> = {};
     atendimentosFiltrados.forEach(a => {
       const ids = etqPorAtendimento[a.id] || [];
       if (ids.length === 0) map["sem"] = (map["sem"] || 0) + 1;
-      new Set(ids).forEach(id => { map[String(id)] = (map[String(id)] || 0) + 1; });
+      new Set(ids.map(id => grupoEtiqueta[String(id)] || String(id))).forEach(k => { map[k] = (map[k] || 0) + 1; });
     });
     return Object.entries(map)
       .map(([id, count]) => {
+        if (id.startsWith("g:")) {
+          const membros = etiquetas.filter(x => grupoEtiqueta[String(x.id)] === id);
+          return { id, count, nome: `${id.slice(2)} (${membros.length})`, cor: membros[0]?.cor || "#14B8A6" };
+        }
         const e = etiquetas.find(x => String(x.id) === id);
         return { id, count, nome: id === "sem" ? "— Sem etiqueta —" : e?.nome || `Etiqueta ${id}`, cor: id === "sem" ? "#94A3B8" : e?.cor || "#14B8A6" };
       })
       .sort((a, b) => (a.id === "sem" ? 1 : b.id === "sem" ? -1 : b.count - a.count));
-  }, [atendimentosFiltrados, etqPorAtendimento, etiquetas]);
+  }, [atendimentosFiltrados, etqPorAtendimento, etiquetas, grupoEtiqueta]);
 
   // 💰 Custo por lead: gasto no Meta digitado pelo usuário (salvo no navegador por workspace + período)
   const chaveGasto = `wolf_dash_gasto_${wsId}_${periodo}${periodo === "personalizado" ? `_${dataCustomInicio}_${dataCustomFim}` : ""}`;
