@@ -22,16 +22,41 @@ const com55 = (x) => { const d = so(x); return d.startsWith('55') ? d : '55' + d
 const sem55 = (x) => { const d = so(x); return d.startsWith('55') && d.length >= 12 ? d.slice(2) : d; };
 
 function agoraSP() {
-  if (process.env.SOLAR_ROLETA_HORA) { const h = Number(process.env.SOLAR_ROLETA_HORA); return { h, m: 0, dia: process.env.SOLAR_ROLETA_DIA || '2099-01-01' }; }
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
-  return { h: Number(p.hour), m: Number(p.minute), dia: `${p.year}-${p.month}-${p.day}` };
+  if (process.env.SOLAR_ROLETA_HORA) { const h = Number(process.env.SOLAR_ROLETA_HORA); return { h, m: 0, dia: process.env.SOLAR_ROLETA_DIA || '2099-01-01', dow: Number(process.env.SOLAR_ROLETA_DOW ?? 1) }; }
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+  const dow = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[p.weekday] ?? 1;
+  return { h: Number(p.hour), m: Number(p.minute), dia: `${p.year}-${p.month}-${p.day}`, dow };
 }
+/** Dias da roleta (0=dom … 6=sáb). Padrão: segunda a sexta. Sábado e domingo a IA atende tudo sozinha (19/12). */
+const diasDe = (r) => (Array.isArray(r?.dias) && r.dias.length ? r.dias.map(Number) : [1, 2, 3, 4, 5]);
+const diaUtil = (r) => diasDe(r).includes(agoraSP().dow);
 const cfgOk = (r) => !!(r && r.ativo && Array.isArray(r.vendedores) && r.vendedores.filter((v) => so(v.whatsapp).length >= 10).length);
 const vendedoresDe = (r) => (r.vendedores || []).filter((v) => so(v.whatsapp).length >= 10);
 const inicio = (r) => Number.isFinite(Number(r.inicio)) ? Number(r.inicio) : 8;
 const fim = (r) => Number.isFinite(Number(r.fim)) ? Number(r.fim) : 19;
 /** Horário comercial: a IA só qualifica e passa para o vendedor. */
-function horarioComercial(r) { if (!cfgOk(r)) return false; const { h } = agoraSP(); return h >= inicio(r) && h < fim(r); }
+function horarioComercial(r) { if (!cfgOk(r) || !diaUtil(r)) return false; const { h } = agoraSP(); return h >= inicio(r) && h < fim(r); }
+/** Texto do horário humano para a IA e a saudação: "de segunda a sexta, das 8h às 19h". */
+function horarioTxt(r) {
+  const d = diasDe(r).slice().sort();
+  const nomes = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  const dias = d.join() === '1,2,3,4,5' ? 'de segunda a sexta' : d.map((x) => nomes[x]).join(', ');
+  return `${dias}, das ${inicio(r)}h às ${fim(r)}h`;
+}
+/** Números que recebem os avisos da empresa (fin_config.config.solar.dono_whatsapp). */
+async function donos(db, ws) {
+  let solar = {}; try { const c = await db.from('fin_config').select('config').eq('workspace_id', ws).maybeSingle(); solar = c.data?.config?.solar || {}; } catch {}
+  return [...new Set(String(solar.dono_whatsapp || '').split(/[,;/\n]+/).map(so).filter((x) => x.length >= 10))];
+}
+/** Espelho da ficha para o número principal (19/12): "Keila recebeu o lead X". */
+async function espelho(db, ws, canalId, v, ficha) {
+  const texto = `📋 *Espelho*: lead enviado para ${v.fem ? 'a vendedora' : 'o vendedor'} *${v.nome}*\n\n${ficha}`;
+  for (const n of await donos(db, ws)) {
+    if (chave(n) === chave(v.whatsapp)) continue;
+    const env = await enviarTexto(ws, canalId, n, texto);
+    console.log('[Roleta] espelho', ws, n, '→', v.nome, env.ok ? 'enviado' : 'FALHOU ' + env.erro);
+  }
+}
 
 function lerEstado() { try { return JSON.parse(fs.readFileSync(ARQ, 'utf8')); } catch { return {}; } }
 function gravarEstado(e) { const tmp = ARQ + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(e, null, 1)); fs.renameSync(tmp, ARQ); }
@@ -103,7 +128,7 @@ function fichaDia({ nome, conta, fatura, sim, numero }) {
 }
 function fichaNoite(snap, st) {
   const p = (st?.propostas || [])[0];
-  const linhas = ['🌙 Lead atendido pela IA à noite', '', fichaDia({ nome: snap.nome, conta: snap.conta, fatura: snap.fatura, sim: snap.sim, numero: snap.numero })];
+  const linhas = ['🌙 Lead atendido pela IA fora do horário comercial', '', fichaDia({ nome: snap.nome, conta: snap.conta, fatura: snap.fatura, sim: snap.sim, numero: snap.numero })];
   linhas.push('');
   if (p) {
     linhas.push(`Proposta: nº ${p.numero || p.proposta_id} · ${p.potencia || ''} · ${p.valor}`.replace(/ · {2}·/, ' ·'));
@@ -148,17 +173,23 @@ async function tick(db) {
     const canal = Number(r.canal_id || solar.canal_id) || null;
     // 08h: leads da noite → roleta + relatório completo
     let e = lerEstado(); let w = doWs(e, ws);
+    // Sábado e domingo: sem roleta nem relatório; os leads do fim de semana vão na segunda às 08h.
+    if (!diaUtil(r)) continue;
     if (h >= inicio(r) && h < fim(r) && w.manha !== dia) {
       w.manha = dia; gravarEstado(e);
       const pend = Object.values(w.noite || {});
       for (const snap of pend) {
         const cid = snap.canal_id || canal;
         try {
-          const at = await db.from('atendimentos').select('status,atendente').eq('workspace_id', ws).eq('canal_id', cid).eq('numero', snap.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
+          const at = await db.from('atendimentos').select('status,atendente,nome').eq('workspace_id', ws).eq('canal_id', cid).eq('numero', snap.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
           if (at.data && (at.data.status === 'resolvido' || (at.data.atendente && at.data.atendente !== 'BOT'))) { const e2 = lerEstado(); delete doWs(e2, ws).noite[chave(snap.numero)]; gravarEstado(e2); console.log('[Roleta] noite: já com humano/resolvido', snap.numero); continue; }
+          // sem nome guardado: usa o nome do contato no WhatsApp (se não for só número)
+          if (!snap.nome && at.data?.nome && !/^\+?\d[\d\s()-]*$/.test(at.data.nome)) snap.nome = String(at.data.nome).trim().slice(0, 80);
           const st = await statusPropostas(ws, snap.numero);
           const v = sortearERegistrar(ws, r, { numero: snap.numero, nome: snap.nome, origem: 'noite' });
-          const env = await enviarTexto(ws, cid, v.whatsapp, fichaNoite(snap, st));
+          const fn = fichaNoite(snap, st);
+          const env = await enviarTexto(ws, cid, v.whatsapp, fn);
+          await espelho(db, ws, cid, v, fn);
           await passarConversa(db, ws, cid, snap.numero, v, { r, nome: snap.nome, conta: snap.conta, fatura: snap.fatura });
           console.log('[Roleta] noite →', v.nome, snap.numero, env.ok ? 'enviado' : 'FALHOU ' + env.erro);
         } catch (er) { console.error('[Roleta] noite', snap.numero, er.message); }
@@ -179,4 +210,4 @@ async function tick(db) {
   }
 }
 
-module.exports = { horarioComercial, jaTransferido, ehVendedor, guardarNoite, sortearERegistrar, enviarTexto, simular, fichaDia, fichaNoite, passarConversa, tick, agoraSP, cfgOk, _arquivo: ARQ };
+module.exports = { horarioTxt, espelho, diaUtil, horarioComercial, jaTransferido, ehVendedor, guardarNoite, sortearERegistrar, enviarTexto, simular, fichaDia, fichaNoite, passarConversa, tick, agoraSP, cfgOk, _arquivo: ARQ };

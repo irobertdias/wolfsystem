@@ -43,7 +43,7 @@ const DADOS_SISTEMA = {
   paineis: { type: 'number', description: 'quantidade de painéis do kit. Mande SÓ para o kit da promoção (promocao.paineis) ou se o cliente pedir uma quantidade; senão deixe vazio (o sistema calcula pelo consumo)' },
 };
 const FERRAMENTAS = [
-  { name: 'simular_sistema', description: 'Calcula o sistema solar ideal para o cliente: painéis, inversor, potência, geração, conta antes/depois, economia por mês/ano/25 anos, investimento, retorno e parcelas do financiamento. Use assim que tiver o consumo (ou o valor da conta) e o estado. Não grava nada.', parameters: { type: 'object', properties: DADOS_SISTEMA, required: ['uf'] } },
+  { name: 'simular_sistema', description: 'Calcula o sistema solar ideal para o cliente: painéis, inversor, potência, geração, conta antes/depois, economia por mês/ano/25 anos, investimento, retorno e parcelas do financiamento. Use assim que tiver o consumo (ou o valor da conta) e o estado. Não grava nada.', parameters: { type: 'object', properties: { ...DADOS_SISTEMA, nome_cliente: { type: 'string', description: 'nome do cliente. SEMPRE mande se ele já disse o nome em qualquer mensagem.' } }, required: ['uf'] } },
   { name: 'enviar_proposta', description: 'Gera ou ATUALIZA a proposta do cliente no sistema e devolve o link para ele ver tudo e aprovar (cada cliente tem UMA proposta aberta; mandar de novo atualiza a mesma). Use quando o cliente quiser a proposta / gostar da simulação, ou para refazer com outros dados. O telefone é preenchido sozinho.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome do cliente' }, email: { type: 'string' }, novo: { type: 'boolean', description: 'true SÓ se o cliente pedir uma proposta separada (ex.: outra casa/empresa)' }, ...DADOS_SISTEMA }, required: ['uf'] } },
   { name: 'aprovar_proposta', description: 'FINANC-ANALISE. O cliente APROVOU a proposta ("quero fechar", "pode fazer", "aprovado"). À vista/cartão: registra o aceite e avisa a empresa. FINANCIAMENTO: NÃO é venda aprovada; envia os dados para a ANÁLISE DE CRÉDITO e só funciona com nome completo, CPF, data de nascimento, e-mail, endereço completo e CEP. Antes, confirme a forma de pagamento (e o nº de parcelas).', parameters: { type: 'object', properties: { proposta_id: { type: 'number' }, pagamento: { type: 'string', description: 'uma das formas de pagamento da empresa' }, prazo: { type: 'number', description: 'nº de parcelas, se financiado ou cartão' }, nome: { type: 'string', description: 'nome completo' }, cpf: { type: 'string', description: 'CPF (ou CNPJ)' }, nascimento: { type: 'string', description: 'data de nascimento dd/mm/aaaa (obrigatório no financiamento)' }, email: { type: 'string', description: 'e-mail (obrigatório no financiamento)' }, endereco: { type: 'string', description: 'rua, número, complemento, bairro e cidade/UF da instalação' }, cep: { type: 'string', description: 'CEP (obrigatório no financiamento)' } }, required: ['pagamento', 'nome'] } },
   { name: 'agendar_visita', description: 'VISITA-CONFIRMA. Agenda a visita técnica. ANTES de chamar, tenha os 4 dados: nome completo do cliente, endereço completo da instalação (rua, número, bairro, cidade — se a conta de luz foi lida, mostre o endereço dela e pergunte se é esse), o DIA e o HORÁRIO que ele prefere. Depois mostre um resumo curto (Nome / Endereço / Dia / Horário) e pergunte se está tudo certo. Só chame com confirmado=true depois que o cliente disser que sim.', parameters: { type: 'object', properties: { proposta_id: { type: 'number' }, nome: { type: 'string', description: 'nome completo do cliente' }, endereco: { type: 'string', description: 'endereço completo da instalação' }, data: { type: 'string', description: 'dia da visita (ex.: 05/12 sexta-feira)' }, horario: { type: 'string', description: 'horário ou período (ex.: 14h, manhã)' }, obs: { type: 'string' }, confirmado: { type: 'boolean', description: 'true só depois que o cliente confirmou o resumo' } }, required: ['nome', 'endereco', 'data', 'horario', 'confirmado'] } },
@@ -120,6 +120,15 @@ const QUALIFICA_TXT = (empresa) => [
   '- Uma pergunta por vez, mensagens curtas e simpáticas. Se a resposta já veio, não pergunte de novo.',
   '- NÃO simule, NÃO fale preço, kit, número de placas, parcelas nem mande proposta. Se o cliente perguntar valor, diga que o vendedor já vai passar tudo certinho para ele.',
   '- Assim que tiver consumo e nome, chame transferir_vendedor (não escreva despedida: o sistema avisa o cliente).',
+].join('\n');
+// Fora do horário comercial (noite, sábado e domingo) com roleta: a IA atende tudo, mas deixa claro que é IA (19/12).
+const FORA_TXT = (empresa, horario) => [
+  '',
+  'FORA DO HORÁRIO COMERCIAL (esta regra vale MAIS que o roteiro acima)',
+  `- Você é a *assistente virtual (inteligência artificial)* da ${empresa}. Nunca finja ser pessoa.`,
+  `- O atendimento com os consultores (humano) é só em horário comercial: ${horario}. Agora quem atende é você, e você JÁ RESOLVE TUDO: simula, manda a proposta, tira dúvidas e registra o aceite.`,
+  '- Deixe isso claro de forma leve e positiva logo no começo da conversa (se ainda não disse) e sempre que o cliente pedir um atendente, quiser falar com alguém ou estranhar a demora: diga que um consultor também vai falar com ele no próximo horário comercial, e continue ajudando agora. O objetivo é ele NÃO desistir.',
+  '- Só chame chamar_humano se ele insistir em falar com pessoa mesmo depois disso.',
 ].join('\n');
 
 async function chamarIA({ apiKey, modelo, mensagens, ferramentas = FERRAMENTAS }) {
@@ -254,9 +263,12 @@ module.exports = function criar({ ctx, log, previous }) {
     const soUF = String(nicho.so_uf || '').trim().toUpperCase();
     // Horário comercial: só qualifica (conversa que já tem proposta/aceite segue como estava).
     const qualifica = comRoleta && roleta.horarioComercial(R) && !s.proposta && !s.aceita;
+    const foraHorario = comRoleta && !roleta.horarioComercial(R); // noite, sábado e domingo
     const saudacaoLocal = () => qualifica
       ? `Olá! ☀️ Sou a assistente virtual da *${assistente.empresa || 'Prime Solar'}*. Pra começar, de qual *cidade e estado* você está falando?`
-      : `Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra começar, de qual *cidade e estado* você está falando?`;
+      : foraHorario
+      ? `Olá! ☀️ Sou a *assistente virtual (IA)* da *${assistente.empresa || 'Prime Solar'}*. Nossos consultores atendem ${roleta.horarioTxt(R)}, mas eu já consigo calcular o seu sistema e te mandar a proposta agora mesmo 😉 Pra começar, de qual *cidade e estado* você está falando?`
+      :`Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra começar, de qual *cidade e estado* você está falando?`;
     if (!s.pendentes.length) {
       if (!s.apresentou) {
         const a = soUF ? saudacaoLocal() : String(assistente.apresentacao || `Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Vou te mostrar quanto você pode economizar com energia solar. Me manda uma *foto da sua conta de luz*? Com ela eu calculo na hora o sistema ideal pra você.`);
@@ -367,7 +379,8 @@ module.exports = function criar({ ctx, log, previous }) {
       ].filter(Boolean).join('\n');
       if (qualifica) entrada = entrada.replace('e já chame simular_sistema com esses dados', 'e, se ainda não souber o nome, pergunte o nome (sem falar de preço ou kit)');
       const conteudo = imagens.length ? [{ type: 'text', text: entrada || '(o cliente mandou uma imagem — se for a conta de luz, leia os dados)' }, ...imagens.slice(0, 3).map((u) => ({ type: 'image_url', image_url: { url: u } }))] : entrada;
-      const msgs = [{ role: 'system', content: instrucoes(assistente, nicho, cfg) + (qualifica ? '\n' + QUALIFICA_TXT(cfg.empresa?.nome || assistente.empresa || 'Prime Solar') : '') + (memoria ? '\n\nMEMÓRIA DA CONVERSA:\n' + memoria : '') }, ...s.historico.slice(-30), { role: 'user', content: conteudo }];
+      const empNome = cfg.empresa?.nome || assistente.empresa || 'Prime Solar';
+      const msgs = [{ role: 'system', content: instrucoes(assistente, nicho, cfg) + (qualifica ? '\n' + QUALIFICA_TXT(empNome) : foraHorario ? '\n' + FORA_TXT(empNome, roleta.horarioTxt(R)) : '') +(memoria ? '\n\nMEMÓRIA DA CONVERSA:\n' + memoria : '') }, ...s.historico.slice(-30), { role: 'user', content: conteudo }];
       const modelo = assistente.modelo || 'gpt-4.1', reserva = assistente.modelo_reserva || 'gpt-4.1-mini';
       const saida = { humano: null, encerrar: null, vendedor: null }; let resposta = '';
       const ferramentas = qualifica ? FERR_QUALIFICA : FERRAMENTAS;
@@ -395,6 +408,7 @@ module.exports = function criar({ ctx, log, previous }) {
               let ficha = roleta.fichaDia({ nome: nomeLead, conta: s.conta, fatura: s.fatura, sim, numero: meta.numero });
               if (s.interesse) ficha += `\nInteresse: ${s.interesse}`;
               const env = await roleta.enviarTexto(meta.workspaceId, meta.canalId, v.whatsapp, ficha);
+              try { await roleta.espelho(ctx.supabase, meta.workspaceId, meta.canalId, v, ficha); } catch (e) { log(meta.numero, 'espelho: ' + e.message); }
               s.transferido = { vendedor: v.nome, em: new Date().toISOString(), ficha_enviada: env.ok };
               saida.vendedor = v;
               log(meta.numero, `roleta → ${v.nome} (ficha ${env.ok ? 'enviada' : 'FALHOU: ' + env.erro})`);
@@ -402,6 +416,8 @@ module.exports = function criar({ ctx, log, previous }) {
               r = { ok: true, aviso: 'Transferido. O sistema já avisou o cliente; não escreva mais nada.' };
             }
           } else if (fn === 'simular_sistema') {
+            if (args.nome_cliente && !s.nome) s.nome = String(args.nome_cliente).trim().slice(0, 120);
+            delete args.nome_cliente;
             guardarConta(args);
             r = await api(meta.workspaceId, 'simular', { ...(s.conta || {}), ...args });
             if (r.ok) s.sim_ficha = { ok: true, paineis: r.paineis, painel_w: r.painel_w, potencia: r.potencia, geracao_kwh_mes: r.geracao_kwh_mes, investimento: r.investimento, conta_hoje: r.conta_hoje, ...(r.promocao ? { promocao: { kit: r.promocao.kit, investimento: r.promocao.investimento, nome: r.promocao.nome } } : {}) };
