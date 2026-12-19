@@ -284,7 +284,10 @@ module.exports = function criar({ ctx, log, previous }) {
 
     let bruto = s.pendentes.join('\n');
     // Conversa que já estava andando antes da regra (proposta/aceite): não interrompe.
-    if (soUF && !s.local_ok && (s.proposta || s.aceita)) s.local_ok = true;
+    // Só libera se o estado for o da empresa (ou ainda não sabido). 19/12: lead de TO com proposta antiga passou para vendedor.
+    const ufForaDaArea = () => { const u = String(s.conta?.uf || '').toUpperCase(); return !!(soUF && u && NOME_UF[u] && u !== soUF); };
+    if (soUF && s.local_ok && ufForaDaArea()) s.local_ok = false;
+    if (soUF && !s.local_ok && (s.proposta || s.aceita) && !String(s.conta?.uf || '').trim()) s.local_ok = true;
     if (soUF && !s.local_ok && !/^\s*\[sistema\]/i.test(bruto)) {
       const textoLocal = bruto.replace(/\[(?:img|image|file|document|doc|audio|ptt):[^\]\r\n]+\]/gi, ' ').trim();
       let loc = { cidade: '', uf: '' };
@@ -402,7 +405,8 @@ module.exports = function criar({ ctx, log, previous }) {
             guardarConta(args);
             const nomeLead = String(args.nome || s.nome || '').trim();
             const temConsumo = Number(s.conta?.consumo_kwh) > 0 || Number(s.conta?.conta_valor) > 0 || Number(s.fatura?.media_kwh) > 0;
-            if (saida.vendedor) r = { ok: true, aviso: 'Já transferido.' };
+            if (ufForaDaArea()) r = { ok: false, erro: `Cliente fora de ${NOME_UF[soUF] || soUF}: NÃO transfira para vendedor. A empresa só atende ${NOME_UF[soUF] || soUF}.` };
+            else if (saida.vendedor) r = { ok: true, aviso: 'Já transferido.' };
             else if (!temConsumo || !nomeLead) r = { ok: false, erro: `Ainda falta ${[!temConsumo && 'o consumo (conta de luz ou quanto paga por mês)', !nomeLead && 'o nome do cliente'].filter(Boolean).join(' e ')}. Pergunte (uma coisa por vez) e chame de novo.` };
             else {
               s.nome = nomeLead; if (args.interesse) s.interesse = String(args.interesse).slice(0, 200);
@@ -486,7 +490,7 @@ module.exports = function criar({ ctx, log, previous }) {
       s.pendentes = []; delete s.erro; delete s.falhas;
       await salvar();
       // ROLETA-VENDEDORES: lead atendido fora do horário comercial → vai na roleta das 08h com o relatório completo.
-      if (comRoleta && !roleta.horarioComercial(R) && !saida.encerrar && (s.local_ok || !soUF) && (Number(s.conta?.consumo_kwh) > 0 || Number(s.conta?.conta_valor) > 0 || s.proposta)) {
+      if (comRoleta && !roleta.horarioComercial(R) && !saida.encerrar && (s.local_ok || !soUF) && !ufForaDaArea() && (Number(s.conta?.consumo_kwh) > 0 || Number(s.conta?.conta_valor) > 0 || s.proposta)) {
         try {
           let visita = ''; try { const v = JSON.parse(s.visitaAgendada || 'null'); if (Array.isArray(v)) visita = `${v[2] || ''} ${v[3] ? 'às ' + v[3] : ''}`.trim(); } catch {}
           roleta.guardarNoite(meta.workspaceId, meta.numero, meta.canalId, {

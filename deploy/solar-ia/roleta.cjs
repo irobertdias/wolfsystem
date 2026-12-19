@@ -187,6 +187,9 @@ async function tick(db) {
       const pend = Object.values(w.noite || {});
       for (const snap of pend) {
         const cid = snap.canal_id || canal;
+        // Só leads do estado da empresa (nicho.so_uf, ex.: GO). 19/12: lead de TO chegou a vendedor.
+        const soUF = String(no.dados.so_uf || '').trim().toUpperCase(), ufL = String(snap.conta?.uf || '').trim().toUpperCase();
+        if (soUF && ufL && ufL !== soUF) { const e3 = lerEstado(); delete doWs(e3, ws).noite[chave(snap.numero)]; gravarEstado(e3); console.log('[Roleta] noite: fora de ' + soUF, snap.numero, ufL); continue; }
         try {
           const at = await db.from('atendimentos').select('id,status,atendente,nome').eq('workspace_id', ws).eq('canal_id', cid).eq('numero', snap.numero).order('created_at', { ascending: false }).limit(1).maybeSingle();
           // encerrado pelo robô ainda vai para o vendedor (reabre a conversa); só pula se um humano já pegou
