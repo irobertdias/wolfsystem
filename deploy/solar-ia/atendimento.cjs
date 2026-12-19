@@ -121,13 +121,16 @@ const QUALIFICA_TXT = (empresa) => [
   '- NÃO simule, NÃO fale preço, kit, número de placas, parcelas nem mande proposta. Se o cliente perguntar valor, diga que o vendedor já vai passar tudo certinho para ele.',
   '- Assim que tiver consumo e nome, chame transferir_vendedor (não escreva despedida: o sistema avisa o cliente).',
 ].join('\n');
-// Fora do horário comercial (noite, sábado e domingo) com roleta: a IA atende tudo, mas deixa claro que é IA (19/12).
+// Fora do horário comercial (noite, sábado e domingo) com roleta (usuário, 19/12): a Ana, assistente virtual,
+// faz TODO o atendimento como uma pessoa faria. Só diz que é IA se o cliente ficar em dúvida, e só fala do
+// horário dos vendedores se o cliente pedir para falar com vendedor/atendente.
 const FORA_TXT = (empresa, horario) => [
   '',
   'FORA DO HORÁRIO COMERCIAL (esta regra vale MAIS que o roteiro acima)',
-  `- Você é a *assistente virtual (inteligência artificial)* da ${empresa}. Nunca finja ser pessoa.`,
-  `- O atendimento com os consultores (humano) é só em horário comercial: ${horario}. Agora quem atende é você, e você JÁ RESOLVE TUDO: simula, manda a proposta, tira dúvidas e registra o aceite.`,
-  '- Deixe isso claro de forma leve e positiva logo no começo da conversa (se ainda não disse) e sempre que o cliente pedir um atendente, quiser falar com alguém ou estranhar a demora: diga que um consultor também vai falar com ele no próximo horário comercial, e continue ajudando agora. O objetivo é ele NÃO desistir.',
+  `- Você é a assistente virtual da ${empresa} e conduz o atendimento inteiro, do jeito que uma boa vendedora humana faria: simula, manda a proposta, tira dúvidas, contorna objeções e registra o aceite.`,
+  '- NÃO fale de horário comercial, de vendedores nem que é inteligência artificial por conta própria.',
+  '- Se o cliente ficar em dúvida se está falando com uma pessoa ou com robô, seja sincera: diga que é a assistente virtual da empresa, uma inteligência artificial, e que consegue resolver tudo por aqui; NÃO ofereça vendedor/consultor nessa hora (vale mais que a regra de "ofereça um consultor" acima) e volte para a conversa.',
+  `- Se ele pedir para falar com um vendedor, consultor ou atendente: explique com leveza que os vendedores atendem ${horario} e que, no próximo horário comercial, um deles vai continuar com ele; enquanto isso você segue ajudando agora. O objetivo é ele NÃO desistir.`,
   '- Só chame chamar_humano se ele insistir em falar com pessoa mesmo depois disso.',
 ].join('\n');
 
@@ -267,7 +270,7 @@ module.exports = function criar({ ctx, log, previous }) {
     const saudacaoLocal = () => qualifica
       ? `Olá! ☀️ Sou a assistente virtual da *${assistente.empresa || 'Prime Solar'}*. Pra começar, de qual *cidade e estado* você está falando?`
       : foraHorario
-      ? `Olá! ☀️ Sou a *assistente virtual (IA)* da *${assistente.empresa || 'Prime Solar'}*. Nossos consultores atendem ${roleta.horarioTxt(R)}, mas eu já consigo calcular o seu sistema e te mandar a proposta agora mesmo 😉 Pra começar, de qual *cidade e estado* você está falando?`
+      ? `Olá! ☀️ Sou a *${assistente.nome || 'Ana'}*, assistente virtual da *${assistente.empresa || 'Prime Solar'}*. Vou te ajudar a descobrir quanto você pode economizar na conta de luz. Pra começar, de qual *cidade e estado* você está falando?`
       :`Olá! ☀️ Sou ${assistente.nome || 'a consultora virtual'}${assistente.empresa ? ' da *' + assistente.empresa + '*' : ''}. Pra começar, de qual *cidade e estado* você está falando?`;
     if (!s.pendentes.length) {
       if (!s.apresentou) {
