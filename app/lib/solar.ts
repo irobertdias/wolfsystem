@@ -90,6 +90,8 @@ export type ConfigSolar = {
   deslocamento_origem?: string;      // ponto de partida para medir a distância (ex.: "Goiânia, GO")
   /** Raio sem custo (km a partir da origem): obra até essa distância não paga deslocamento. 0 = sem raio. */
   deslocamento_raio_km?: number;
+  /** Distância fixa por cidade quando o mapa erra ("Bela Vista de Goiás = 52"). Vale mais que a medida. */
+  deslocamento_km_cidades?: string[];
   entrada_pct: number;           // % de entrada sugerida (0 = sem entrada)
   parcelas_cartao: number;       // até N vezes no cartão
   prazo_instalacao: string;      // texto
@@ -231,6 +233,17 @@ export function cidadeSemDeslocamento(cfg: ConfigSolar, cidade?: string | null) 
   return lista.some((x) => c === x || c.startsWith(x + " ") || x.startsWith(c + " de ") || c.replace(/ de goias$/, "") === x.replace(/ de goias$/, ""));
 }
 
+/** km fixo da cidade (lista "Cidade = km" dos ajustes); null = medir no mapa. "Bela Vista" acha "Bela Vista de Goiás". */
+export function kmFixoCidade(cfg: ConfigSolar, cidade?: string | null): number | null {
+  const base = (s: any) => semAcento(s).replace(/\s+de goias$/, "").replace(/\s+/g, " ").trim();
+  const c = base(cidade);
+  if (!c) return null;
+  for (const linha of cfg.deslocamento_km_cidades || []) {
+    const m = String(linha).match(/^(.+?)\s*[=:\-–]\s*(\d+(?:[.,]\d+)?)\s*(?:km)?\s*$/i);
+    if (m && base(m[1]) === c) return Math.round(n(m[2]));
+  }
+  return null;
+}
 export type Parcela = { meses: number; valor: number };
 export type ParcelaCartao = { meses: number; valor: number; total: number; acrescimo_pct: number };
 export type AnoSolar = { ano: number; sem: number; com: number; economia: number; saldo: number };

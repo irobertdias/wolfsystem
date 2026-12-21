@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual, randomBytes } from "crypto";
 import { supabaseServer, segredoInternoWolf } from "../../_auth";
 import { distanciaKm } from "../../../lib/solar-distancia";
-import { cidadeSemDeslocamento, calcularSolar, resumoSolarTexto, brl, kwpTxt, anosTxt, etapaSolar, linhasSolar, origemSolar, HSP_UF, TELHADOS, type EntradaSolar, type ConfigSolar } from "../../../lib/solar";
+import { cidadeSemDeslocamento, kmFixoCidade, calcularSolar, resumoSolarTexto, brl, kwpTxt, anosTxt, etapaSolar, linhasSolar, origemSolar, HSP_UF, TELHADOS, type EntradaSolar, type ConfigSolar } from "../../../lib/solar";
 import { lerConfigSolar, vendedorIALiberado, dadosSolar, atualizarSolar, avisarEmpresaSolar, linkSolar, so } from "../_solar";
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -52,6 +52,8 @@ async function comDeslocamento(cfg: ConfigSolar, e: EntradaSolar, b: any): Promi
   if (!(Number(cfg.deslocamento_valor_km) > 0) || !e.cidade || cidadeSemDeslocamento(cfg, e.cidade)) return e;
   const informado = Math.round(Number(b.distancia_km) || 0);
   if (informado > 0) return { ...e, distancia_km: informado };
+  const fixo = kmFixoCidade(cfg, e.cidade);
+  if (fixo !== null) return { ...e, distancia_km: fixo };
   const km = await distanciaKm(cfg.deslocamento_origem || "Goiânia, GO", e.cidade, e.uf || cfg.uf_padrao);
   return km ? { ...e, distancia_km: km } : { ...e, distancia_erro: true };
 }

@@ -4,7 +4,7 @@ import { Card, Field, Row, Btn, Banner, inputSm } from "../../financeiro/_sectio
 import Icone from "../../../components/a2/Icone";
 import { supabase } from "../../../lib/supabase";
 import {
-  calcularSolar, cidadeSemDeslocamento, linhasSolar, LIGACOES, TELHADOS, UFS, ETAPAS_SOLAR, etapaSolar, brl, brl0, kwpTxt, anosTxt, n,
+  calcularSolar, cidadeSemDeslocamento, kmFixoCidade, linhasSolar, LIGACOES, TELHADOS, UFS, ETAPAS_SOLAR, etapaSolar, brl, brl0, kwpTxt, anosTxt, n,
   type EntradaSolar, type Ligacao,
 } from "../../../lib/solar";
 import {
@@ -50,7 +50,7 @@ export default function EditorSolar({ dados, proposta, preenchido, modo = "propo
     inversor_tipo: f.inversor_tipo,
     inversor_kw: f.inversor_tipo === "string" && n(f.inversor_kw) > 0 ? n(f.inversor_kw) : undefined,
     linha: f.linha || undefined,
-    distancia_km: n(f.distancia) || undefined,
+    distancia_km: n(f.distancia) || kmFixoCidade(cfg, cli.cidade) || undefined,
   };
   const r = useMemo(() => calcularSolar(entrada, cfg), [JSON.stringify(entrada), cfg]); // eslint-disable-line react-hooks/exhaustive-deps
   const temConsumo = r.consumo_kwh > 0;

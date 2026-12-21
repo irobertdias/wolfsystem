@@ -110,16 +110,17 @@ function instrucoes(assistente, nicho, cfg) {
 }
 
 // ROLETA-VENDEDORES: no horário comercial a IA só qualifica e passa para o vendedor.
-const TRANSFERIR = { type: 'function', function: { name: 'transferir_vendedor', description: 'Passa o lead para um vendedor (roleta). Chame assim que tiver o CONSUMO (conta de luz lida, ou quanto paga por mês em R$, ou kWh) e o NOME do cliente. O sistema escolhe o vendedor, manda a ficha para ele e avisa o cliente; depois disso você não escreve mais nada.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome do cliente' }, consumo_kwh: DADOS_SISTEMA.consumo_kwh, conta_valor: DADOS_SISTEMA.conta_valor, cidade: { type: 'string' }, uf: { type: 'string' }, inversor_tipo: { type: 'string', enum: ['string', 'micro'], description: 'mande "micro" SEMPRE que o cliente pedir microinversor (a ficha e o preço do vendedor saem com micro)' }, interesse: { type: 'string', description: 'o que o cliente quer, se ele falou (ex.: casa, comércio, ampliação, ar-condicionado novo). Opcional.' } }, required: ['nome'] } } };
+const TRANSFERIR = { type: 'function', function: { name: 'transferir_vendedor', description: 'Passa o lead para um vendedor (roleta). Chame assim que tiver o NOME, o PRAZO (em quanto tempo quer instalar) e o CONSUMO (conta de luz lida, ou quanto paga por mês em R$, ou kWh) do cliente. O sistema escolhe o vendedor, manda a ficha para ele e avisa o cliente; depois disso você não escreve mais nada.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome do cliente' }, quando: { type: 'string', description: 'em quanto tempo o cliente quer instalar, curto, do jeito que vai na ficha: "agora", "15 dias", "30 dias", "40 dias", "90 dias", "6 meses", "ainda não sabe" (se ele não souber depois de perguntar)' }, consumo_kwh: DADOS_SISTEMA.consumo_kwh, conta_valor: DADOS_SISTEMA.conta_valor, cidade: { type: 'string' }, uf: { type: 'string' }, inversor_tipo: { type: 'string', enum: ['string', 'micro'], description: 'mande "micro" SEMPRE que o cliente pedir microinversor (a ficha e o preço do vendedor saem com micro)' }, interesse: { type: 'string', description: 'o que o cliente quer, se ele falou (ex.: casa, comércio, ampliação, ar-condicionado novo). Opcional.' } }, required: ['nome'] } } };
 const FERR_QUALIFICA = [TRANSFERIR, ...FERRAMENTAS.filter((t) => ['chamar_humano', 'encerrar'].includes(t.function.name))];
 const QUALIFICA_TXT = (empresa) => [
   '',
   'HORÁRIO COMERCIAL: QUALIFICAÇÃO (esta regra vale MAIS que o roteiro de venda acima)',
   `- Agora você é a *assistente virtual da ${empresa}* e só faz a qualificação. Quem passa preço, kit e proposta é o vendedor.`,
-  '- Você precisa de 3 coisas: a cidade/estado (o sistema já conferiu se for Goiás), o CONSUMO e o NOME do cliente. Consumo: peça a *foto ou PDF da conta de luz* OU quanto ele paga de luz por mês (R$) — o que for mais fácil para ele.',
+  '- Ordem da qualificação (21/12, pedido da empresa): 1) cidade/estado (o sistema já conferiu se é Goiás); 2) o NOME do cliente, para o vendedor entrar em contato; 3) EM QUANTO TEMPO ele quer colocar a energia solar — se é para agora ou para daqui a 15, 30, 90 dias…; 4) o CONSUMO: peça a *foto ou PDF da conta de luz* OU quanto ele paga de luz por mês (R$) — o que for mais fácil para ele.',
+  '- O prazo vai no campo quando do transferir_vendedor (ex.: \"40 dias\", \"agora\"). Se ele não souber, pergunte só uma vez se é mais para agora ou para os próximos meses; se ainda não souber, mande \"ainda não sabe\".',
   '- Uma pergunta por vez, mensagens curtas e simpáticas. Se a resposta já veio, não pergunte de novo.',
   '- NÃO simule, NÃO fale preço, kit, número de placas, parcelas nem mande proposta. Se o cliente perguntar valor, diga que o vendedor já vai passar tudo certinho para ele.',
-  '- Assim que tiver consumo e nome, chame transferir_vendedor (não escreva despedida: o sistema avisa o cliente).',
+  '- Assim que tiver nome, prazo e consumo, chame transferir_vendedor (não escreva despedida: o sistema avisa o cliente).',
 ].join('\n');
 // Fora do horário comercial (noite, sábado e domingo) com roleta (usuário, 19/12): a Ana, assistente virtual,
 // faz TODO o atendimento como uma pessoa faria. Só diz que é IA se o cliente ficar em dúvida, e só fala do
@@ -403,16 +404,18 @@ module.exports = function criar({ ctx, log, previous }) {
           let r; const fn = tc.function.name;
           if (fn === 'transferir_vendedor' && qualifica) {
             guardarConta(args);
+            if (String(args.quando || '').trim()) s.quando = String(args.quando).trim().slice(0, 60);
             const nomeLead = String(args.nome || s.nome || '').trim();
             const temConsumo = Number(s.conta?.consumo_kwh) > 0 || Number(s.conta?.conta_valor) > 0 || Number(s.fatura?.media_kwh) > 0;
             if (ufForaDaArea()) r = { ok: false, erro: `Cliente fora de ${NOME_UF[soUF] || soUF}: NÃO transfira para vendedor. A empresa só atende ${NOME_UF[soUF] || soUF}.` };
             else if (saida.vendedor) r = { ok: true, aviso: 'Já transferido.' };
-            else if (!temConsumo || !nomeLead) r = { ok: false, erro: `Ainda falta ${[!temConsumo && 'o consumo (conta de luz ou quanto paga por mês)', !nomeLead && 'o nome do cliente'].filter(Boolean).join(' e ')}. Pergunte (uma coisa por vez) e chame de novo.` };
+            else if (!temConsumo || !nomeLead || !String(args.quando || s.quando || '').trim()) r = { ok: false, erro: `Ainda falta ${[!nomeLead && 'o nome do cliente', !String(args.quando || s.quando || '').trim() && 'em quanto tempo ele quer instalar (agora, 15, 30, 90 dias…)', !temConsumo && 'o consumo (conta de luz ou quanto paga por mês)'].filter(Boolean).join(' e ')}. Pergunte (uma coisa por vez) e chame de novo.` };
             else {
-              s.nome = nomeLead; if (args.interesse) s.interesse = String(args.interesse).slice(0, 200);
+              s.nome = nomeLead; if (args.quando) s.quando = String(args.quando).trim().slice(0, 60); if (args.interesse) s.interesse = String(args.interesse).slice(0, 200);
               const sim = await roleta.simular(meta.workspaceId, { ...(s.conta || {}) });
               const v = roleta.sortearERegistrar(meta.workspaceId, R, { numero: meta.numero, nome: nomeLead, origem: 'dia' });
               let ficha = roleta.fichaDia({ nome: nomeLead, conta: s.conta, fatura: s.fatura, sim, numero: meta.numero });
+              if (s.quando) ficha += `\nCliente quer para ${s.quando}`;
               if (s.conta?.inversor_tipo === 'micro') ficha += '\nInversor: *MICROINVERSOR* (pedido do cliente)';
               if (s.interesse) ficha += `\nInteresse: ${s.interesse}`;
               const env = await roleta.enviarTexto(meta.workspaceId, meta.canalId, v.whatsapp, ficha);
