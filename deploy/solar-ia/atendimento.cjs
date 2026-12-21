@@ -111,7 +111,11 @@ function instrucoes(assistente, nicho, cfg) {
 
 // ROLETA-VENDEDORES: no horário comercial a IA só qualifica e passa para o vendedor.
 const TRANSFERIR = { type: 'function', function: { name: 'transferir_vendedor', description: 'Passa o lead para um vendedor (roleta). Chame assim que tiver o NOME, o PRAZO (em quanto tempo quer instalar) e o CONSUMO (conta de luz lida, ou quanto paga por mês em R$, ou kWh) do cliente. O sistema escolhe o vendedor, manda a ficha para ele e avisa o cliente; depois disso você não escreve mais nada.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome do cliente' }, quando: { type: 'string', description: 'em quanto tempo o cliente quer instalar, curto, do jeito que vai na ficha: "agora", "15 dias", "30 dias", "40 dias", "90 dias", "6 meses", "ainda não sabe" (se ele não souber depois de perguntar)' }, consumo_kwh: DADOS_SISTEMA.consumo_kwh, conta_valor: DADOS_SISTEMA.conta_valor, cidade: { type: 'string' }, uf: { type: 'string' }, inversor_tipo: { type: 'string', enum: ['string', 'micro'], description: 'mande "micro" SEMPRE que o cliente pedir microinversor (a ficha e o preço do vendedor saem com micro)' }, interesse: { type: 'string', description: 'o que o cliente quer, se ele falou (ex.: casa, comércio, ampliação, ar-condicionado novo). Opcional.' } }, required: ['nome'] } } };
-const FERR_QUALIFICA = [TRANSFERIR, ...FERRAMENTAS.filter((t) => ['chamar_humano', 'encerrar'].includes(t.function.name))];
+// 21/12 (usuário): no horário comercial, cliente que pede humano também vai para o WhatsApp do vendedor (roleta),
+// com a observação "semi qualificado / não qualificado ainda, pediu para falar com humano".
+const HUMANO_Q = { type: 'function', function: { name: 'chamar_humano', description: 'O cliente pediu para falar com uma pessoa (atendente, vendedor, consultor, humano) ou o caso precisa de consultor (negociação, projeto grande, bateria, reclamação). Passa NA HORA para um vendedor, mesmo sem a qualificação completa: mande junto tudo o que você já sabe. Depois disso você não escreve mais nada.', parameters: { type: 'object', properties: { motivo: { type: 'string', description: 'curto: "pediu para falar com humano", "projeto grande"…' }, nome: { type: 'string' }, quando: TRANSFERIR.function.parameters.properties.quando, consumo_kwh: DADOS_SISTEMA.consumo_kwh, conta_valor: DADOS_SISTEMA.conta_valor, inversor_tipo: TRANSFERIR.function.parameters.properties.inversor_tipo, interesse: TRANSFERIR.function.parameters.properties.interesse }, required: ['motivo'] } } };
+const FERR_QUALIFICA = [TRANSFERIR, HUMANO_Q, ...FERRAMENTAS.filter((t) => ['encerrar'].includes(t.function.name))];
+const PROMETEU_PASSAR = /\b(vou|já vou|ja vou|vou te)\s+(passar|transferir|encaminhar|colocar)\b[^.!?\n]{0,60}\b(consultor|vendedor|vendedora|equipe|especialista)/i;
 const QUALIFICA_TXT = (empresa) => [
   '',
   'HORÁRIO COMERCIAL: QUALIFICAÇÃO (esta regra vale MAIS que o roteiro de venda acima)',
@@ -120,7 +124,9 @@ const QUALIFICA_TXT = (empresa) => [
   '- O prazo vai no campo quando do transferir_vendedor (ex.: \"40 dias\", \"agora\"). Se ele não souber, pergunte só uma vez se é mais para agora ou para os próximos meses; se ainda não souber, mande \"ainda não sabe\".',
   '- Uma pergunta por vez, mensagens curtas e simpáticas. Se a resposta já veio, não pergunte de novo.',
   '- NÃO simule, NÃO fale preço, kit, número de placas, parcelas nem mande proposta. Se o cliente perguntar valor, diga que o vendedor já vai passar tudo certinho para ele.',
-  '- Assim que tiver nome, prazo e consumo, chame transferir_vendedor (não escreva despedida: o sistema avisa o cliente).',
+  '- Consumo em kWh também vale: se ele disser quanto consome ou quanto QUER GERAR por mês (ex.: "2000 kv", "2000 kWh"), mande em consumo_kwh. Se ele não quiser mandar a conta, não insista.',
+  '- Assim que tiver nome, prazo e consumo, chame transferir_vendedor (não escreva despedida: o sistema avisa o cliente). NUNCA diga que vai passar para o consultor/vendedor sem chamar a ferramenta.',
+  '- Se o cliente pedir para falar com uma pessoa (humano, atendente, vendedor, consultor), não enrole: chame chamar_humano na hora com o que já souber (nome, prazo, consumo, interesse).',
 ].join('\n');
 // Fora do horário comercial (noite, sábado e domingo) com roleta (usuário, 19/12): a Ana, assistente virtual,
 // faz TODO o atendimento como uma pessoa faria. Só diz que é IA se o cliente ficar em dúvida, e só fala do
@@ -392,13 +398,40 @@ module.exports = function criar({ ctx, log, previous }) {
       const saida = { humano: null, encerrar: null, vendedor: null }; let resposta = '';
       const ferramentas = qualifica ? FERR_QUALIFICA : FERRAMENTAS;
       const guardarConta = (a) => { const k = ['consumo_kwh', 'conta_valor', 'tarifa', 'uf', 'cidade', 'ligacao', 'telhado', 'aumento_pct', 'inversor_tipo']; s.conta = { ...(s.conta || {}), ...Object.fromEntries(k.filter((x) => a[x] !== undefined && a[x] !== null && a[x] !== '').map((x) => [x, a[x]])) }; };
+      // Roleta: sorteia o vendedor, manda a ficha (com a observação, se tiver) e o espelho ao dono.
+      const passarVendedor = async (nomeLead, obs) => {
+        const temConsumo = Number(s.conta?.consumo_kwh) > 0 || Number(s.conta?.conta_valor) > 0 || Number(s.fatura?.media_kwh) > 0;
+        const sim = temConsumo ? await roleta.simular(meta.workspaceId, { ...(s.conta || {}) }) : null;
+        const v = roleta.sortearERegistrar(meta.workspaceId, R, { numero: meta.numero, nome: nomeLead || nomeContato || '', origem: obs ? 'humano' : 'dia' });
+        let ficha = (obs ? obs + '\n\n' : '') + roleta.fichaDia({ nome: nomeLead, conta: s.conta, fatura: s.fatura, sim, numero: meta.numero });
+        if (s.quando) ficha += `\nCliente quer para ${s.quando}`; else if (obs) ficha += '\nPrazo: não informado';
+        if (s.conta?.inversor_tipo === 'micro') ficha += '\nInversor: *MICROINVERSOR* (pedido do cliente)';
+        if (s.interesse) ficha += `\nInteresse: ${s.interesse}`;
+        const env = await roleta.enviarTexto(meta.workspaceId, meta.canalId, v.whatsapp, ficha);
+        try { await roleta.espelho(ctx.supabase, meta.workspaceId, meta.canalId, v, ficha); } catch (e) { log(meta.numero, 'espelho: ' + e.message); }
+        s.transferido = { vendedor: v.nome, em: new Date().toISOString(), ficha_enviada: env.ok, ...(obs ? { obs } : {}) };
+        saida.vendedor = v;
+        log(meta.numero, `roleta${obs ? ' (pediu humano)' : ''} → ${v.nome} (ficha ${env.ok ? 'enviada' : 'FALHOU: ' + env.erro})`);
+        if (!s.qualificado && !obs) { s.qualificado = true; require(path.join(__dirname, 'etiquetas.cjs')).marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'qualificado', log); }
+        return v;
+      };
+      let cobrouPromessa = false;
 
       for (let volta = 0; volta < 10; volta++) {
         let m;
         try { m = await chamarIA({ apiKey, modelo, mensagens: msgs, ferramentas }); }
         catch (e) { if (e.status === 401 || e.codigo === 'insufficient_quota') throw e; log(meta.numero, 'modelo principal falhou, usando reserva: ' + e.message); m = await chamarIA({ apiKey, modelo: reserva, mensagens: msgs, ferramentas }); }
         msgs.push(m);
-        if (!m.tool_calls?.length) { resposta = String(m.content || '').trim(); break; }
+        if (!m.tool_calls?.length) {
+          const txt = String(m.content || '').trim();
+          // Prometeu passar para o consultor sem chamar a ferramenta (caso Clenilton, 21/12) → cobra uma vez.
+          if (qualifica && !cobrouPromessa && PROMETEU_PASSAR.test(txt)) {
+            cobrouPromessa = true; msgs.pop();
+            msgs.push({ role: 'system', content: 'Você ia dizer que vai passar para o consultor/vendedor, mas NÃO chamou a ferramenta. Chame AGORA transferir_vendedor (se já tem nome, prazo e consumo) ou chamar_humano (se o cliente pediu pessoa ou se falta dado e ele não quer informar). Se ainda falta dado e ele não pediu pessoa, apenas pergunte o que falta, sem prometer transferência.' });
+            continue;
+          }
+          resposta = txt; break;
+        }
         for (const tc of m.tool_calls) {
           let args = {}; try { args = JSON.parse(tc.function.arguments || '{}'); } catch {}
           let r; const fn = tc.function.name;
@@ -412,18 +445,24 @@ module.exports = function criar({ ctx, log, previous }) {
             else if (!temConsumo || !nomeLead || !String(args.quando || s.quando || '').trim()) r = { ok: false, erro: `Ainda falta ${[!nomeLead && 'o nome do cliente', !String(args.quando || s.quando || '').trim() && 'em quanto tempo ele quer instalar (agora, 15, 30, 90 dias…)', !temConsumo && 'o consumo (conta de luz ou quanto paga por mês)'].filter(Boolean).join(' e ')}. Pergunte (uma coisa por vez) e chame de novo.` };
             else {
               s.nome = nomeLead; if (args.quando) s.quando = String(args.quando).trim().slice(0, 60); if (args.interesse) s.interesse = String(args.interesse).slice(0, 200);
-              const sim = await roleta.simular(meta.workspaceId, { ...(s.conta || {}) });
-              const v = roleta.sortearERegistrar(meta.workspaceId, R, { numero: meta.numero, nome: nomeLead, origem: 'dia' });
-              let ficha = roleta.fichaDia({ nome: nomeLead, conta: s.conta, fatura: s.fatura, sim, numero: meta.numero });
-              if (s.quando) ficha += `\nCliente quer para ${s.quando}`;
-              if (s.conta?.inversor_tipo === 'micro') ficha += '\nInversor: *MICROINVERSOR* (pedido do cliente)';
-              if (s.interesse) ficha += `\nInteresse: ${s.interesse}`;
-              const env = await roleta.enviarTexto(meta.workspaceId, meta.canalId, v.whatsapp, ficha);
-              try { await roleta.espelho(ctx.supabase, meta.workspaceId, meta.canalId, v, ficha); } catch (e) { log(meta.numero, 'espelho: ' + e.message); }
-              s.transferido = { vendedor: v.nome, em: new Date().toISOString(), ficha_enviada: env.ok };
-              saida.vendedor = v;
-              log(meta.numero, `roleta → ${v.nome} (ficha ${env.ok ? 'enviada' : 'FALHOU: ' + env.erro})`);
-              if (!s.qualificado) { s.qualificado = true; require(path.join(__dirname, 'etiquetas.cjs')).marcarDepois(ctx.supabase, meta.workspaceId, meta.canalId, meta.numero, 'qualificado', log); }
+              await passarVendedor(nomeLead, '');
+              r = { ok: true, aviso: 'Transferido. O sistema já avisou o cliente; não escreva mais nada.' };
+            }
+          } else if (fn === 'chamar_humano' && qualifica && !ufForaDaArea() && (s.local_ok || !soUF)) {
+            // Pediu humano no horário comercial → vendedor da roleta, com o que já se sabe e a observação.
+            guardarConta(args);
+            if (String(args.quando || '').trim()) s.quando = String(args.quando).trim().slice(0, 60);
+            if (args.interesse) s.interesse = String(args.interesse).slice(0, 200);
+            const nomeLead = String(args.nome || s.nome || '').trim();
+            if (nomeLead) s.nome = nomeLead.slice(0, 120);
+            if (saida.vendedor) r = { ok: true, aviso: 'Já transferido.' };
+            else {
+              const temConsumo = Number(s.conta?.consumo_kwh) > 0 || Number(s.conta?.conta_valor) > 0 || Number(s.fatura?.media_kwh) > 0;
+              const tem = [!!nomeLead, !!String(s.quando || '').trim(), temConsumo].filter(Boolean).length;
+              const nivel = tem === 3 ? 'Lead qualificado' : tem ? 'Lead semi qualificado' : 'Lead não qualificado ainda';
+              const motivo = String(args.motivo || '').trim();
+              const pediu = !motivo || /human|pessoa|atendente|vendedor|consultor/i.test(motivo) ? 'pediu para falar com humano' : motivo.slice(0, 150);
+              await passarVendedor(nomeLead, `⚠️ *${nivel}* — ${pediu}`);
               r = { ok: true, aviso: 'Transferido. O sistema já avisou o cliente; não escreva mais nada.' };
             }
           } else if (fn === 'simular_sistema') {
