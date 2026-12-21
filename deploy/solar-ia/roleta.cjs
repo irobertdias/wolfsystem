@@ -136,6 +136,7 @@ function fichaDia({ nome, conta, fatura, sim, numero }) {
 function fichaNoite(snap, st) {
   const p = (st?.propostas || [])[0];
   const linhas = ['🌙 Lead atendido pela IA fora do horário comercial', '', fichaDia({ nome: snap.nome, conta: snap.conta, fatura: snap.fatura, sim: snap.sim, numero: snap.numero })];
+  if (snap.conta?.inversor_tipo === 'micro') linhas.push('Inversor: *MICROINVERSOR* (pedido do cliente)');
   linhas.push('');
   if (p) {
     linhas.push(`Proposta: nº ${p.numero || p.proposta_id} · ${p.potencia || ''} · ${p.valor}`.replace(/ · {2}·/, ' ·'));

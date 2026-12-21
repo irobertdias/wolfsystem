@@ -110,7 +110,7 @@ function instrucoes(assistente, nicho, cfg) {
 }
 
 // ROLETA-VENDEDORES: no horário comercial a IA só qualifica e passa para o vendedor.
-const TRANSFERIR = { type: 'function', function: { name: 'transferir_vendedor', description: 'Passa o lead para um vendedor (roleta). Chame assim que tiver o CONSUMO (conta de luz lida, ou quanto paga por mês em R$, ou kWh) e o NOME do cliente. O sistema escolhe o vendedor, manda a ficha para ele e avisa o cliente; depois disso você não escreve mais nada.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome do cliente' }, consumo_kwh: DADOS_SISTEMA.consumo_kwh, conta_valor: DADOS_SISTEMA.conta_valor, cidade: { type: 'string' }, uf: { type: 'string' }, interesse: { type: 'string', description: 'o que o cliente quer, se ele falou (ex.: casa, comércio, ampliação, ar-condicionado novo). Opcional.' } }, required: ['nome'] } } };
+const TRANSFERIR = { type: 'function', function: { name: 'transferir_vendedor', description: 'Passa o lead para um vendedor (roleta). Chame assim que tiver o CONSUMO (conta de luz lida, ou quanto paga por mês em R$, ou kWh) e o NOME do cliente. O sistema escolhe o vendedor, manda a ficha para ele e avisa o cliente; depois disso você não escreve mais nada.', parameters: { type: 'object', properties: { nome: { type: 'string', description: 'nome do cliente' }, consumo_kwh: DADOS_SISTEMA.consumo_kwh, conta_valor: DADOS_SISTEMA.conta_valor, cidade: { type: 'string' }, uf: { type: 'string' }, inversor_tipo: { type: 'string', enum: ['string', 'micro'], description: 'mande "micro" SEMPRE que o cliente pedir microinversor (a ficha e o preço do vendedor saem com micro)' }, interesse: { type: 'string', description: 'o que o cliente quer, se ele falou (ex.: casa, comércio, ampliação, ar-condicionado novo). Opcional.' } }, required: ['nome'] } } };
 const FERR_QUALIFICA = [TRANSFERIR, ...FERRAMENTAS.filter((t) => ['chamar_humano', 'encerrar'].includes(t.function.name))];
 const QUALIFICA_TXT = (empresa) => [
   '',
@@ -390,7 +390,7 @@ module.exports = function criar({ ctx, log, previous }) {
       const modelo = assistente.modelo || 'gpt-4.1', reserva = assistente.modelo_reserva || 'gpt-4.1-mini';
       const saida = { humano: null, encerrar: null, vendedor: null }; let resposta = '';
       const ferramentas = qualifica ? FERR_QUALIFICA : FERRAMENTAS;
-      const guardarConta = (a) => { const k = ['consumo_kwh', 'conta_valor', 'tarifa', 'uf', 'cidade', 'ligacao', 'telhado', 'aumento_pct']; s.conta = { ...(s.conta || {}), ...Object.fromEntries(k.filter((x) => a[x] !== undefined && a[x] !== null && a[x] !== '').map((x) => [x, a[x]])) }; };
+      const guardarConta = (a) => { const k = ['consumo_kwh', 'conta_valor', 'tarifa', 'uf', 'cidade', 'ligacao', 'telhado', 'aumento_pct', 'inversor_tipo']; s.conta = { ...(s.conta || {}), ...Object.fromEntries(k.filter((x) => a[x] !== undefined && a[x] !== null && a[x] !== '').map((x) => [x, a[x]])) }; };
 
       for (let volta = 0; volta < 10; volta++) {
         let m;
@@ -413,6 +413,7 @@ module.exports = function criar({ ctx, log, previous }) {
               const sim = await roleta.simular(meta.workspaceId, { ...(s.conta || {}) });
               const v = roleta.sortearERegistrar(meta.workspaceId, R, { numero: meta.numero, nome: nomeLead, origem: 'dia' });
               let ficha = roleta.fichaDia({ nome: nomeLead, conta: s.conta, fatura: s.fatura, sim, numero: meta.numero });
+              if (s.conta?.inversor_tipo === 'micro') ficha += '\nInversor: *MICROINVERSOR* (pedido do cliente)';
               if (s.interesse) ficha += `\nInteresse: ${s.interesse}`;
               const env = await roleta.enviarTexto(meta.workspaceId, meta.canalId, v.whatsapp, ficha);
               try { await roleta.espelho(ctx.supabase, meta.workspaceId, meta.canalId, v, ficha); } catch (e) { log(meta.numero, 'espelho: ' + e.message); }

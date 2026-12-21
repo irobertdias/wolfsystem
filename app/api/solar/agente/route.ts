@@ -74,7 +74,9 @@ function promocaoSugerida(cfg: ConfigSolar, e: EntradaSolar, base: ReturnType<ty
   const r = calcularSolar({ ...e, linha: l.id, paineis: Number(kit.paineis) }, cfg);
   return {
     nome: l.nome,
-    kit: `${kit.paineis} painéis ${r.equip?.painel_marca || ""} de ${r.painel_w} W + inversor ${String(kit.inversor_kw || r.inversor_kw).replace(".", ",")} kW ${r.equip?.inversor_marca || ""}`.replace(/\s+/g, " ").trim(),
+    kit: (r.inversor_tipo === "micro"
+      ? `${kit.paineis} painéis ${r.equip?.painel_marca || ""} de ${r.painel_w} W + ${r.inversor}`
+      : `${kit.paineis} painéis ${r.equip?.painel_marca || ""} de ${r.painel_w} W + inversor ${String(kit.inversor_kw || r.inversor_kw).replace(".", ",")} kW ${r.equip?.inversor_marca || ""}`).replace(/\s+/g, " ").trim(),
     ...resumoIA(r),
     linha: l.id, paineis: Number(kit.paineis),
     como_usar: `Ofereça ESTA promoção primeiro (estoque limitado). Para mandar a proposta dela, chame enviar_proposta com linha="${l.id}" e paineis=${kit.paineis}. Só use a tabela normal (sem linha) se o cliente precisar de outro tamanho/padrão.`,

@@ -218,6 +218,7 @@ export type EntradaSolar = {
   desconto?: number;         // R$ de desconto no preço
   preco_manual?: number;     // preço final digitado (substitui a tabela)
   inversor_tipo?: "string" | "micro"; // escolha da proposta (padrão: o dos ajustes)
+  inversor_kw?: number;      // potência do inversor escolhida na mão (vazio = automático); só inversor central
   distancia_km?: number;     // km da base até a obra (só ida), para o custo de deslocamento
 };
 
@@ -334,7 +335,8 @@ export function calcularSolar(e: EntradaSolar, cfgBase: ConfigSolar): ResultadoS
     const minimoInv = kwp / sobre;
     const pelaRegra = INVERSORES_KW.find((k) => k >= minimoInv - 1e-9) || Math.ceil(minimoInv);
     const kitAbaixo = usarKits ? [...cfg.kits].filter((k) => n(k.paineis) > 0 && n(k.paineis) < paineis && n(k.inversor_kw) > 0).sort((a, b) => n(b.paineis) - n(a.paineis))[0] : null;
-    inversorKw = kit?.inversor_kw || Math.max(pelaRegra, n(kitAbaixo?.inversor_kw));
+    // 21/12: o vendedor pode escolher um inversor maior (ou outro) na proposta.
+    inversorKw = n(e.inversor_kw) > 0 ? n(e.inversor_kw) : kit?.inversor_kw || Math.max(pelaRegra, n(kitAbaixo?.inversor_kw));
     inversor = `Inversor ${cfg.inversor_marca} ${String(inversorKw).replace(".", ",")} kW`.replace("Inversor Inversor", "Inversor");
   }
 

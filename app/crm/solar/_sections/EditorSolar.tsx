@@ -32,6 +32,7 @@ export default function EditorSolar({ dados, proposta, preenchido, modo = "propo
     consumo: txt(e0.consumo_kwh), conta: txt(e0.conta_valor), tarifa: txt(e0.tarifa || cfg.tarifa_padrao), ligacao: (e0.ligacao || "bi") as Ligacao,
     telhado: e0.telhado || "ceramico", aumento: txt(e0.aumento_pct), distancia: txt(e0.distancia_km), paineis: txt(e0.paineis), desconto: txt(e0.desconto), preco_manual: txt(e0.preco_manual),
     inversor_tipo: (e0.inversor_tipo || cfg.inversor_tipo || "string") as "string" | "micro",
+    inversor_kw: txt(e0.inversor_kw),
     linha: e0.linha && (cfg.linhas || []).some((l: any) => l.id === e0.linha) ? e0.linha : "",
   });
   const linhas = linhasSolar(cfg);
@@ -47,6 +48,7 @@ export default function EditorSolar({ dados, proposta, preenchido, modo = "propo
     uf: cli.estado, cidade: cli.cidade, ligacao: f.ligacao, telhado: f.telhado, aumento_pct: n(f.aumento) || undefined,
     paineis: n(f.paineis) || undefined, desconto: n(f.desconto) || undefined, preco_manual: n(f.preco_manual) || undefined,
     inversor_tipo: f.inversor_tipo,
+    inversor_kw: f.inversor_tipo === "string" && n(f.inversor_kw) > 0 ? n(f.inversor_kw) : undefined,
     linha: f.linha || undefined,
     distancia_km: n(f.distancia) || undefined,
   };
@@ -149,6 +151,7 @@ export default function EditorSolar({ dados, proposta, preenchido, modo = "propo
               <option value="string">Inversor central (string)</option>
               <option value="micro">Microinversor{cfg.inversor_tipo !== "micro" && n(cfg.adicional_micro_pct) ? ` (+${n(cfg.adicional_micro_pct)}%)` : ""}</option>
             </select></Field>
+            {f.inversor_tipo === "string" && <Field label="Potência do inversor (kW) — vazio = automático"><input style={inputSm} inputMode="decimal" value={f.inversor_kw} onChange={(e) => set("inversor_kw", e.target.value)} placeholder={`automático (${String(r.inversor_kw).replace(".", ",")} kW)`} /></Field>}
             <Row>
               <Field label="Painéis (ajuste manual)" flex="1 1 120px"><input style={inputSm} inputMode="numeric" value={f.paineis} onChange={(e) => set("paineis", e.target.value)} placeholder={`auto (${r.paineis})`} /></Field>
               <Field label="Desconto (R$)" flex="1 1 120px"><input style={inputSm} inputMode="decimal" value={f.desconto} onChange={(e) => set("desconto", e.target.value)} placeholder="0,00" /></Field>
