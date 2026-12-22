@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 import { useState, useEffect, useMemo, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "../../lib/supabase";
+import { abrirAnexoSeguro, enviarAnexoProposta, normalizarAnexos, type AnexoMeta } from "../../lib/anexos-proposta";
 import { useWorkspace } from "../../hooks/useWorkspace";
 import { usePermissao } from "../../hooks/usePermissao";
 import { vocabularioDoWorkspace } from "../../lib/vertical-workspace";
@@ -36,37 +37,6 @@ type UsuarioWs = { email: string; nome: string; };
 type EquipeOpt = { id: string | number; nome: string; cor?: string; icone?: string; };
 type FilaOpt = { id: string | number; nome: string; cor?: string; icone?: string; equipe_id?: string | null; };
 type EtiquetaOpt = { id: string | number; nome: string; cor?: string; icone?: string; };
-type AnexoMeta = { url: string; nome: string; tipo: string; tamanho: number; enviado_em: string; privado?: boolean };
-
-function normalizarAnexos(valor: unknown): AnexoMeta[] {
-  if (Array.isArray(valor)) return valor.filter(item => item && typeof item === "object") as AnexoMeta[];
-  if (valor && typeof valor === "object" && "url" in valor) return [valor as AnexoMeta];
-  if (typeof valor === "string") {
-    try { return normalizarAnexos(JSON.parse(valor)); } catch { return []; }
-  }
-  return [];
-}
-
-async function abrirAnexoSeguro(anexo: AnexoMeta) {
-  if (!anexo.privado) {
-    window.open(anexo.url, "_blank", "noopener,noreferrer");
-    return;
-  }
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session?.access_token) throw new Error("Sessão expirada. Entre novamente para abrir o documento.");
-  const response = await fetch(anexo.url, {
-    cache: "no-store",
-    headers: { Authorization: `Bearer ${session.access_token}` },
-  });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({ error: "Documento indisponível" }));
-    throw new Error(data.error || "Documento indisponível");
-  }
-  const url = URL.createObjectURL(await response.blob());
-  window.open(url, "_blank", "noopener,noreferrer");
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
 // ═══ HELPERS DE MÁSCARA ═══
 const mascaraCPF = (v: string) =>
   v.replace(/\D/g, "").slice(0, 11)
@@ -497,8 +467,6 @@ function PropostaForm() {
   // ═══════════════════════════════════════════════════════════════════
   const uploadArquivo = async (slug: string, files: FileList) => {
     if (!workspace?.username) return;
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) { alert("Sessão expirou."); return; }
 
     setUploadando(prev => ({ ...prev, [slug]: true }));
     const novosAnexos: AnexoMeta[] = [];
@@ -510,25 +478,9 @@ function PropostaForm() {
         continue;
       }
       try {
-        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const path = `${workspace.username}/${user.id}/${Date.now()}-${safeName}`;
-        const { error } = await supabase.storage.from("propostas-anexos").upload(path, file, {
-          cacheControl: "3600", upsert: false,
-        });
-        if (error) {
-          alert(`Erro ao enviar "${file.name}": ${error.message}`);
-          continue;
-        }
-        const { data: urlData } = supabase.storage.from("propostas-anexos").getPublicUrl(path);
-        novosAnexos.push({
-          url: urlData.publicUrl,
-          nome: file.name,
-          tipo: file.type || "application/octet-stream",
-          tamanho: file.size,
-          enviado_em: new Date().toISOString(),
-        });
+        novosAnexos.push(await enviarAnexoProposta(workspace.username, file));
       } catch (e: any) {
-        alert(`Erro inesperado em "${file.name}": ${e.message}`);
+        alert(`Erro ao enviar "${file.name}": ${e.message}`);
       }
     }
 

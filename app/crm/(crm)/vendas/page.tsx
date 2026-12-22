@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
 import { supabase } from "../../../lib/supabase";
+import { abrirAnexoSeguro, enviarAnexoProposta, normalizarAnexos, type AnexoMeta } from "../../../lib/anexos-proposta";
 import { vocabularioDoWorkspace } from "../../../lib/vertical-workspace";
 import { usePermissao } from "../../../hooks/usePermissao";
 import { useEquipeFiltro } from "../../../hooks/useEquipeFiltro";
@@ -53,37 +54,6 @@ type Proposta = {
   atualizado_por?: string | null;
 };
 type UsuarioWs = { email: string; nome: string; equipe_id?: string | null; };
-type AnexoMeta = { url: string; nome: string; tipo: string; tamanho: number; enviado_em: string; privado?: boolean };
-
-function normalizarAnexos(valor: unknown): AnexoMeta[] {
-  if (Array.isArray(valor)) return valor.filter(item => item && typeof item === "object") as AnexoMeta[];
-  if (valor && typeof valor === "object" && "url" in valor) return [valor as AnexoMeta];
-  if (typeof valor === "string") {
-    try { return normalizarAnexos(JSON.parse(valor)); } catch { return []; }
-  }
-  return [];
-}
-
-async function abrirAnexoSeguro(anexo: AnexoMeta) {
-  if (!anexo.privado) {
-    window.open(anexo.url, "_blank", "noopener,noreferrer");
-    return;
-  }
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session?.access_token) throw new Error("Sessão expirada. Entre novamente para abrir o documento.");
-  const response = await fetch(anexo.url, {
-    cache: "no-store",
-    headers: { Authorization: `Bearer ${session.access_token}` },
-  });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({ error: "Documento indisponível" }));
-    throw new Error(data.error || "Documento indisponível");
-  }
-  const url = URL.createObjectURL(await response.blob());
-  window.open(url, "_blank", "noopener,noreferrer");
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
 const isoLocal = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -684,15 +654,11 @@ export default function Vendas() {
     const atuais = anexosDoCampo(c.slug);
     const enviados: AnexoMeta[] = [];
     for (const file of Array.from(files)) {
-      const nomeSeguro = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const caminho = `${workspaceId}/${propostaEditando?.id || "nova"}/${c.slug}/${Date.now()}_${nomeSeguro}`;
-      const { error } = await supabase.storage.from("propostas-anexos").upload(caminho, file, { upsert: false });
-      if (error) {
-        alert("Erro ao enviar arquivo: " + error.message);
-        continue;
+      try {
+        enviados.push(await enviarAnexoProposta(workspaceId, file));
+      } catch (e: any) {
+        alert(`Erro ao enviar "${file.name}": ${e.message}`);
       }
-      const { data } = supabase.storage.from("propostas-anexos").getPublicUrl(caminho);
-      enviados.push({ url: data.publicUrl, nome: file.name, tipo: file.type, tamanho: file.size, enviado_em: new Date().toISOString() });
     }
     if (enviados.length) {
       setDadosCustomizadosEdit(prev => ({ ...prev, [c.slug]: [...atuais, ...enviados] }));
