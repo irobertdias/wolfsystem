@@ -1,4 +1,5 @@
 'use strict';
+try { const m = require.resolve('../ia-modelo.cjs'); delete require.cache[m]; require(m).instalar(); } catch (e) { console.error('[IA modelo]', e.message); }
 // ═══════════════════════════════════════════════════════════════════════
 // Vendedora IA do revisional (Click, Aprove…) — integração "revisional_sistema" do bloco Nicho.
 // Conversa no WhatsApp, lê o contrato do banco (foto/PDF, carnê ou boleto),
@@ -512,9 +513,11 @@ module.exports = function criar({ ctx, log, previous }) {
       // FASE 1: ainda não sabe se é financiamento.
       if (s.etq_qualif !== 'semi') {
         let tipo = anexo ? 'financiamento' : 'indefinido';
+        // Já esperando e o texto é o mesmo (varredura de mensagens sem resposta): não chama a IA de novo.
+        if (!anexo && s.reperguntas > 3 && s.esperaTexto === textoIA) return { aguardarInput: true };
         if (!anexo) {
           const ultima = [...s.historico].reverse().find((m) => m.role === 'assistant')?.content;
-          try { tipo = await fu.classificarTipo({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: s.apresentou ? ultima : null, resposta: textoIA }); }
+          try { tipo = await fu.classificarTipo({ apiKey, modelo: assistente.modelo_leve || assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: s.apresentou ? ultima : null, resposta: textoIA }); }
           catch (e) { log(meta.numero, 'funil qualifica: ' + e.message); return { aguardarInput: true }; }
         }
         if (tipo === 'emprestimo') {
@@ -528,7 +531,7 @@ module.exports = function criar({ ctx, log, previous }) {
           if (!s.apresentou) msg = fu.saudacaoQualifica({ nomeIA, empresa, saudacao: saudacao() });
           else {
             s.reperguntas = (s.reperguntas || 0) + 1;
-            if (s.reperguntas > 3) { await salvar(); log(meta.numero, 'funil qualifica: sem resposta do tipo, Júlia aguarda'); return { aguardarInput: true }; }
+            if (s.reperguntas > 3) { s.esperaTexto = textoIA; await salvar(); log(meta.numero, 'funil qualifica: sem resposta do tipo, Júlia aguarda'); return { aguardarInput: true }; }
             try { msg = await fu.responderAntesDoTipo({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', nomeIA, historico: s.historico.slice(0, -1), texto: textoIA }); } catch (e) { log(meta.numero, 'funil qualifica: ' + e.message); }
             if (!msg) msg = 'Me conta só uma coisinha: o seu contrato é de financiamento (veículo ou imóvel) ou empréstimo? 😊';
           }
@@ -591,7 +594,7 @@ module.exports = function criar({ ctx, log, previous }) {
       let tipo = 'indefinido';
       if (!anexo) {
         const ultima = [...s.historico].reverse().find((m) => m.role === 'assistant')?.content;
-        try { tipo = await fu.classificarTipo({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: s.apresentou ? ultima : null, resposta: bruto.slice(0, 1500) }); }
+        try { tipo = await fu.classificarTipo({ apiKey, modelo: assistente.modelo_leve || assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: s.apresentou ? ultima : null, resposta: bruto.slice(0, 1500) }); }
         catch (e) { log(meta.numero, 'funil único: ' + e.message); }
       }
       s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }].slice(-40);

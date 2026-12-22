@@ -1,4 +1,5 @@
 'use strict';
+try { const m = require.resolve('../ia-modelo.cjs'); delete require.cache[m]; require(m).instalar(); } catch (e) { console.error('[IA modelo]', e.message); }
 // ═══════════════════════════════════════════════════════════════════════
 // Vendedora IA de energia solar — integração "solar_sistema" do bloco Nicho.
 // Conversa no WhatsApp, lê a conta de luz (foto ou texto), calcula o sistema
@@ -300,7 +301,7 @@ module.exports = function criar({ ctx, log, previous }) {
       let loc = { cidade: '', uf: '' };
       if (s.conta?.uf && NOME_UF[String(s.conta.uf).toUpperCase()]) loc = { cidade: s.conta.cidade || '', uf: String(s.conta.uf).toUpperCase() };
       else if (textoLocal) {
-        try { loc = await extrairLocal({ apiKey, modelo: assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: [...s.historico].reverse().find((m) => m.role === 'assistant')?.content, texto: textoLocal }); }
+        try { loc = await extrairLocal({ apiKey, modelo: assistente.modelo_leve || assistente.modelo_reserva || 'gpt-4.1-mini', pergunta: [...s.historico].reverse().find((m) => m.role === 'assistant')?.content, texto: textoLocal }); }
         catch (e) { log(meta.numero, 'local: ' + e.message); }
       }
       s.historico = [...s.historico, { role: 'user', content: bruto.slice(0, 2000) }].slice(-40);
@@ -394,7 +395,9 @@ module.exports = function criar({ ctx, log, previous }) {
       const conteudo = imagens.length ? [{ type: 'text', text: entrada || '(o cliente mandou uma imagem — se for a conta de luz, leia os dados)' }, ...imagens.slice(0, 3).map((u) => ({ type: 'image_url', image_url: { url: u } }))] : entrada;
       const empNome = cfg.empresa?.nome || assistente.empresa || 'Prime Solar';
       const msgs = [{ role: 'system', content: instrucoes(assistente, nicho, cfg) + (qualifica ? '\n' + QUALIFICA_TXT(empNome) : foraHorario ? '\n' + FORA_TXT(empNome, roleta.horarioTxt(R)) : '') +(memoria ? '\n\nMEMÓRIA DA CONVERSA:\n' + memoria : '') }, ...s.historico.slice(-30), { role: 'user', content: conteudo }];
-      const modelo = assistente.modelo || 'gpt-4.1', reserva = assistente.modelo_reserva || 'gpt-4.1-mini';
+      // De dia só qualifica (modelo barato, testado); à noite vende e contorna objeção (modelo principal).
+      const barato = qualifica && assistente.modelo_qualifica;
+      const modelo = barato || assistente.modelo || 'gpt-4.1', reserva = barato ? (assistente.modelo || 'gpt-4.1') : (assistente.modelo_reserva || 'gpt-4.1-mini');
       const saida = { humano: null, encerrar: null, vendedor: null }; let resposta = '';
       const ferramentas = qualifica ? FERR_QUALIFICA : FERRAMENTAS;
       const guardarConta = (a) => { const k = ['consumo_kwh', 'conta_valor', 'tarifa', 'uf', 'cidade', 'ligacao', 'telhado', 'aumento_pct', 'inversor_tipo']; s.conta = { ...(s.conta || {}), ...Object.fromEntries(k.filter((x) => a[x] !== undefined && a[x] !== null && a[x] !== '').map((x) => [x, a[x]])) }; };
