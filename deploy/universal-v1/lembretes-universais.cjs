@@ -1,5 +1,5 @@
 'use strict';
-const {interpretar,configurar}=require('./agendamento-contato.cjs');
+const {interpretar,configurar,confirmacao}=require('./agendamento-contato.cjs');
 const {randomUUID}=require('node:crypto');
 const parse=v=>{try{return typeof v==='string'?JSON.parse(v):v||{};}catch{return {};}};
 const IDIOMA_TEXTOS={
@@ -11,12 +11,18 @@ const VOLTEI={pt:'Olá! Voltei no horário que você pediu. Podemos continuar de
 function idiomaDaSessao(vars){for(const k of ['__abc_ia','__vendedora_ia']){const l=parse(vars?.[k]).lang;if(l==='en'||l==='es')return l;}const v=String(vars?.idioma||'').toLowerCase();return v==='en'||v==='es'?v:'pt';}
 function receber(s,texto,d,agora=Date.now(),lang='pt'){
  const cfg=configurar(d);if(!cfg.ativo||!String(texto||'').trim())return null;
- const anterior=s.lembretes||{},agenda=interpretar(texto,{agora,fuso:cfg.fuso,aguardandoHorario:anterior.aguardandoHorario||!!anterior.agendadoPara});
+ const anterior=s.lembretes||{},agenda=interpretar(texto,{agora,fuso:cfg.fuso,aguardandoHorario:!!anterior.aguardandoHorario,agendadoPara:anterior.agendadoPara});
  if(anterior.ultimoEnvio?.recibo)for(const estado of new Set([s,s.nio].filter(Boolean)))if(estado.historico?.at(-1)?.content!==anterior.ultimoEnvio.texto)estado.historico=[...(estado.historico||[]),{role:'assistant',content:anterior.ultimoEnvio.texto,tipo:'lembrete',em:anterior.ultimoEnvio.em}].slice(-40);
  s.lembretes={clienteEm:new Date(agora).toISOString(),enviados:0,agendadoPara:null,aguardandoHorario:false};
+ // Horário já marcado e o cliente só confirmou ("sim", "ok"): mantém o retorno.
+ if(!agenda&&Date.parse(anterior.agendadoPara)>agora&&confirmacao(texto))s.lembretes.agendadoPara=anterior.agendadoPara;
+ if(anterior.perguntouHorarioEm)s.lembretes.perguntouHorarioEm=anterior.perguntouHorarioEm;
  if(!agenda)return null;
  if(agenda.cancelar)return {pt:'Tudo bem, cancelei o retorno agendado.',en:'No problem, I cancelled the scheduled follow-up.',es:'Listo, cancelé el contacto programado.'}[lang]||'Tudo bem, cancelei o retorno agendado.';
- if(agenda.esclarecer){s.lembretes.aguardandoHorario=true;return {pt:'Claro! Em qual dia e horário você prefere que eu chame?',en:'Sure! What day and time would you like me to reach out?',es:'¡Claro! ¿Qué día y a qué hora prefieres que te escriba?'}[lang]||'Claro! Em qual dia e horário você prefere que eu chame?';}
+ if(agenda.esclarecer){
+  // A pergunta do horário sai uma vez só; se não ficou claro, a IA continua a conversa.
+  if(anterior.aguardandoHorario||agora-(Date.parse(anterior.perguntouHorarioEm)||0)<12*3600000)return null;
+  s.lembretes.perguntouHorarioEm=new Date(agora).toISOString();s.lembretes.aguardandoHorario=true;return {pt:'Claro! Em qual dia e horário você prefere que eu chame?',en:'Sure! What day and time would you like me to reach out?',es:'¡Claro! ¿Qué día y a qué hora prefieres que te escriba?'}[lang]||'Claro! Em qual dia e horário você prefere que eu chame?';}
  s.lembretes.agendadoPara=agenda.em;
  const quando=new Intl.DateTimeFormat({en:'en-US',es:'es-MX'}[lang]||'pt-BR',{timeZone:cfg.fuso,dateStyle:'short',timeStyle:'short'}).format(new Date(agenda.em)).replace(/\.$/,'');
  if(lang==='en')return 'Done! I will message you on '+quando+'. Everything you sent is saved. 😊';
@@ -85,6 +91,7 @@ function criar({db,ctx,agora=Date.now,enviar,reconciliar=async()=>null,ocupado=(
      textos=require('../claro-prime-v2/lembretes.cjs').textos(s.v3,configurados)||textos;}catch{}}
     else if(Array.isArray(configurados))textos=textos.map((t,i)=>String(configurados[i]||'').trim()||t);
     if((cfg.limite===6||cfg.limite===4)&&Array.isArray(configurados))textos=configurados.map((t,i)=>String(t||'').trim()||textos[i]||'Podemos continuar seu atendimento?');
+    if(row.variaveis?.__solar_ia){try{const sm=require.resolve('../solar-ia/lembretes.cjs');delete require.cache[sm];textos=require(sm).textos(parse(row.variaveis.__solar_ia),configurados,{db,row})||textos;}catch(e){console.error('[Lembrete solar]',e.message);}}
     const idioma=idiomaDaSessao(row.variaveis);if(idioma!=='pt'&&!s.v3&&!Array.isArray(configurados))textos=IDIOMA_TEXTOS[idioma];
     l.baseSilencio=l.baseSilencio||new Date(Math.max(Date.parse(l.clienteEm)||0,Date.parse(l.retornoEnviadoEm)||0,Date.parse(msgs[0].created_at))).toISOString();l.ultimoClienteId=cliente?.id;
     l.envio={chave:randomUUID(),em:new Date(agora()).toISOString(),tipo:plano.tipo,numero,texto:plano.tipo==='agendado'?VOLTEI[idioma]:textos[numero-1]};if(!await persistir())continue;
