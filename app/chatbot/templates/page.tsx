@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabase";
 import { useWorkspace } from "../../hooks/useWorkspace";
 import { usePermissao } from "../../hooks/usePermissao";
+import { montarComponentesTemplate, pendenciasDoTemplate, variaveisDoTexto, type BotaoTemplate } from "../../lib/template-waba";
 
 import Icone, { IconeEmoji } from "../../components/a2/Icone";
 type Canal = { id: number; nome: string; tipo: string; waba_id: string; };
@@ -98,12 +99,16 @@ export default function TemplatesPage() {
     idioma: "pt_BR",
     headerTipo: "none" as "none" | "text" | "image" | "video" | "document",
     headerTexto: "",
-    headerUrl: "",
+    headerExemplo: "",
+    headerHandle: "",
+    headerArquivo: "",
     body: "",
+    bodyExemplos: {} as Record<number, string>,
     footer: "",
-    botoes: [] as { type: "QUICK_REPLY" | "URL" | "PHONE_NUMBER"; text: string; url?: string; phone_number?: string }[]
+    botoes: [] as BotaoTemplate[]
   };
   const [form, setForm] = useState(formInicial);
+  const [enviandoArquivo, setEnviandoArquivo] = useState(false);
 
   const wa = async (rota: string, body?: object) => {
     if (body !== undefined) {
@@ -142,28 +147,30 @@ export default function TemplatesPage() {
     return () => { supabase.removeChannel(ch); clearInterval(interval); };
   }, [wsId]);
 
-  // Monta o array de componentes no formato da Meta
-  const montarComponentes = () => {
-    const comps: any[] = [];
-    if (form.headerTipo === "text" && form.headerTexto) {
-      comps.push({ type: "HEADER", format: "TEXT", text: form.headerTexto });
-    } else if (["image", "video", "document"].includes(form.headerTipo) && form.headerUrl) {
-      comps.push({ type: "HEADER", format: form.headerTipo.toUpperCase(), example: { header_handle: [form.headerUrl] } });
+  // Sobe o arquivo de exemplo do cabeçalho; a Meta devolve um código usado no template
+  const enviarArquivoHeader = async (arquivo: File) => {
+    if (!form.canalId) {
+      setFeedback({ tipo: "aviso", titulo: "Canal não selecionado", mensagem: "Escolha o canal antes de enviar o arquivo." });
+      return;
     }
-    if (form.body) comps.push({ type: "BODY", text: form.body });
-    if (form.footer) comps.push({ type: "FOOTER", text: form.footer });
-    if (form.botoes.length > 0) {
-      comps.push({
-        type: "BUTTONS",
-        buttons: form.botoes.map(b => {
-          if (b.type === "QUICK_REPLY") return { type: "QUICK_REPLY", text: b.text };
-          if (b.type === "URL") return { type: "URL", text: b.text, url: b.url };
-          if (b.type === "PHONE_NUMBER") return { type: "PHONE_NUMBER", text: b.text, phone_number: b.phone_number };
-          return b;
-        })
-      });
+    const { canalId, headerTipo } = form;
+    setEnviandoArquivo(true);
+    setForm(p => ({ ...p, headerHandle: "", headerArquivo: "" }));
+    try {
+      const dados = new FormData();
+      dados.append("workspaceId", wsId || "");
+      dados.append("canalId", canalId);
+      dados.append("formato", headerTipo);
+      dados.append("arquivo", arquivo);
+      const resp = await fetch("/api/template-midia", { method: "POST", body: dados });
+      const json = await resp.json().catch(() => ({ error: resp.status === 413 ? "Arquivo muito grande. Use um de até 4 MB." : "Não foi possível enviar o arquivo." }));
+      if (!json.success) throw new Error(json.error || "Não foi possível enviar o arquivo.");
+      // Se o canal ou o tipo mudou durante o envio, o código não serve mais
+      setForm(p => p.canalId === canalId && p.headerTipo === headerTipo ? { ...p, headerHandle: json.handle, headerArquivo: arquivo.name } : p);
+    } catch (e: any) {
+      setFeedback({ tipo: "erro", titulo: "Arquivo não enviado", mensagem: e?.message || "Tente novamente." });
     }
-    return comps;
+    setEnviandoArquivo(false);
   };
 
   // 🧼 Limpa mensagem de erro técnica antes de mostrar pro usuário.
@@ -204,6 +211,11 @@ export default function TemplatesPage() {
       return setFeedback({ tipo: "aviso", titulo: "Corpo da mensagem vazio", mensagem: "O corpo (BODY) da mensagem é obrigatório." });
     if (!/^[a-z0-9_]+$/.test(form.metaTemplateName))
       return setFeedback({ tipo: "aviso", titulo: "Nome inválido", mensagem: "O nome técnico deve ter apenas letras minúsculas, números e _ (underline).", detalhes: ["Exemplo correto: boas_vindas_cliente", "Sem espaço, sem acento, sem maiúscula."] });
+
+    // Sem isto a Meta sempre recusa: não adianta oferecer "enviar mesmo assim"
+    const pendencias = pendenciasDoTemplate(form);
+    if (pendencias.length > 0)
+      return setFeedback({ tipo: "aviso", titulo: "Falta preencher", mensagem: "A Meta só aceita o template com estes itens certos:", detalhes: pendencias });
 
     // 🛡️ PRÉ-VALIDADOR — detecta antes de gastar chamada com a Meta.
     const problemas: string[] = [];
@@ -257,6 +269,10 @@ export default function TemplatesPage() {
       }
     }
 
+    if (/^\s*\{\{\d+\}\}/.test(form.body) || /\{\{\d+\}\}\s*$/.test(form.body)) {
+      problemas.push("A mensagem começa ou termina com uma variável. Coloque algum texto antes e depois dela.");
+    }
+
     // Se tem problemas, mostra modal de confirmação
     if (problemas.length > 0) {
       setFeedback({
@@ -284,7 +300,7 @@ export default function TemplatesPage() {
         metaTemplateName: form.metaTemplateName,
         categoria: form.categoria,
         idioma: form.idioma,
-        componentes: montarComponentes(),
+        componentes: montarComponentesTemplate(form),
         criadoPor: user?.email
       });
 
@@ -435,7 +451,8 @@ export default function TemplatesPage() {
   }
 
   // Contagem de variáveis detectadas no body
-  const varsBody = (form.body.match(/\{\{\d+\}\}/g) || []).length;
+  const varsLista = variaveisDoTexto(form.body);
+  const varsBody = varsLista.length;
 
   // 🆕 Templates exibidos conforme os canais marcados no filtro (vazio = todos)
   const templatesFiltrados = canaisSelecionados.length === 0
@@ -665,7 +682,7 @@ export default function TemplatesPage() {
               {/* Canal */}
               <div>
                 <label style={{ color: "#475569", fontSize: 12.5, fontWeight: 700, display: "block", marginBottom: 6 }}>Canal WABA *</label>
-                <select value={form.canalId} onChange={e => setForm(p => ({ ...p, canalId: e.target.value }))} style={IS}>
+                <select value={form.canalId} onChange={e => setForm(p => ({ ...p, canalId: e.target.value, headerHandle: "", headerArquivo: "" }))} style={IS}>
                   <option value="">Selecione o canal</option>
                   {canais.map(c => (<option key={c.id} value={c.id}>{c.nome} (WABA: {c.waba_id})</option>))}
                 </select>
@@ -704,7 +721,7 @@ export default function TemplatesPage() {
               {/* HEADER */}
               <div style={{ background: "#F7FAF9", borderRadius: 12, padding: 16 }}>
                 <p style={{ color: "#64748B", fontSize: 11, fontWeight: 700, margin: "0 0 10px" }}>HEADER (opcional)</p>
-                <select value={form.headerTipo} onChange={e => setForm(p => ({ ...p, headerTipo: e.target.value as any }))} style={{ ...IS, marginBottom: 10 }}>
+                <select value={form.headerTipo} onChange={e => setForm(p => ({ ...p, headerTipo: e.target.value as any, headerHandle: "", headerArquivo: "" }))} style={{ ...IS, marginBottom: 10 }}>
                   <option value="none">Sem cabeçalho</option>
                   <option value="text">Texto</option>
                   <option value="image">Imagem</option>
@@ -714,8 +731,22 @@ export default function TemplatesPage() {
                 {form.headerTipo === "text" && (
                   <input value={form.headerTexto} onChange={e => setForm(p => ({ ...p, headerTexto: e.target.value }))} placeholder="Ex: Olá, {{1}}!" maxLength={60} style={IS} />
                 )}
+                {form.headerTipo === "text" && variaveisDoTexto(form.headerTexto).length > 0 && (
+                  <div style={{ marginTop: 10 }}>
+                    <label style={{ color: "#475569", fontSize: 12.5, fontWeight: 700, display: "block", marginBottom: 6 }}>Exemplo da variável {"{{1}}"} *</label>
+                    <input value={form.headerExemplo} onChange={e => setForm(p => ({ ...p, headerExemplo: e.target.value }))} placeholder="Ex: João" style={IS} />
+                  </div>
+                )}
                 {["image", "video", "document"].includes(form.headerTipo) && (
-                  <input value={form.headerUrl} onChange={e => setForm(p => ({ ...p, headerUrl: e.target.value }))} placeholder="URL do arquivo (exemplo pra Meta analisar)" style={IS} />
+                  <div>
+                    <label style={{ color: "#475569", fontSize: 12.5, fontWeight: 700, display: "block", marginBottom: 6 }}>Arquivo de exemplo *</label>
+                    <input type="file" key={form.headerTipo + form.canalId} disabled={enviandoArquivo || !form.canalId}
+                      accept={form.headerTipo === "image" ? "image/jpeg,image/png" : form.headerTipo === "video" ? "video/mp4" : "application/pdf"}
+                      onChange={e => { const arquivo = e.target.files?.[0]; if (arquivo) enviarArquivoHeader(arquivo); }} style={IS} />
+                    <p style={{ color: form.headerHandle ? "var(--w-600)" : "#94A3B8", fontSize: 12, margin: "4px 0 0", fontWeight: form.headerHandle ? 700 : 400 }}>
+                      {enviandoArquivo ? "Enviando para a Meta..." : form.headerHandle ? `${form.headerArquivo} enviado` : !form.canalId ? "Escolha o canal primeiro" : `${form.headerTipo === "image" ? "JPG ou PNG" : form.headerTipo === "video" ? "MP4" : "PDF"}, até 4 MB. A Meta usa só para analisar o template.`}
+                    </p>
+                  </div>
                 )}
               </div>
 
@@ -729,6 +760,22 @@ export default function TemplatesPage() {
                   {form.body.length}/1024 caracteres · {varsBody} variável(is) detectada(s) — use {"{{1}}"}, {"{{2}}"}, etc
                 </p>
               </div>
+
+              {/* EXEMPLOS DAS VARIÁVEIS */}
+              {varsLista.length > 0 && (
+                <div style={{ background: "#F7FAF9", borderRadius: 12, padding: 16 }}>
+                  <p style={{ color: "#475569", fontSize: 12.5, fontWeight: 700, margin: "0 0 4px" }}>Exemplo de cada variável *</p>
+                  <p style={{ color: "#94A3B8", fontSize: 12, margin: "0 0 12px" }}>A Meta exige um exemplo para analisar. Não use dados reais de clientes.</p>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {varsLista.map(n => (
+                      <div key={n} style={{ display: "grid", gridTemplateColumns: "56px 1fr", gap: 8, alignItems: "center" }}>
+                        <span style={{ color: "var(--w-600)", fontSize: 13, fontWeight: 700, fontFamily: "monospace" }}>{`{{${n}}}`}</span>
+                        <input aria-label={`Exemplo da variável ${n}`} value={form.bodyExemplos[n] || ""} onChange={e => setForm(p => ({ ...p, bodyExemplos: { ...p.bodyExemplos, [n]: e.target.value } }))} placeholder={n === 1 ? "Ex: João" : "Ex: 1234"} style={IS} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* FOOTER */}
               <div>
@@ -774,7 +821,7 @@ export default function TemplatesPage() {
                 style={{ background: "#F3F6F5", color: "#64748B", borderRadius: 10, padding: "10px 20px", fontSize: 13, cursor: "pointer", fontWeight: 600 }}>
                 Cancelar
               </button>
-              <button onClick={enviarParaMeta} disabled={enviando}
+              <button onClick={enviarParaMeta} disabled={enviando || enviandoArquivo}
                 style={{
                   background: enviando ? "var(--w-700)" : "linear-gradient(140deg, var(--w-500), var(--w-600) 60%, var(--w-700))",
                   color: "white", border: "none", borderRadius: 10,
