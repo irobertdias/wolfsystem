@@ -16,7 +16,9 @@ export default function RedirectPage() {
         router.replace("/crm");
       } else {
         // Não tá logado → vai pro login
-        router.replace("/login");
+        // Recarrega de verdade: o layout e a página do CRM mandam os dois para "/", e a
+        // segunda ida cancelava o router.replace, deixando a tela presa em "Carregando...".
+        window.location.replace("/login");
       }
     })();
   }, [router]);
