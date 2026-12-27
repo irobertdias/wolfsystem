@@ -175,9 +175,12 @@ export function PainelRevisional({ embutido = false }: { embutido?: boolean }) {
 
   useEffect(() => {
     if (sessao !== "ok") return;
-    const t = setInterval(() => { void carregar(); }, 30_000);
+    // Aba escondida não consulta; ao voltar, atualiza na hora.
+    const seVisivel = () => { if (document.visibilityState === "visible") void carregar(); };
+    const t = setInterval(seVisivel, 30_000);
+    document.addEventListener("visibilitychange", seVisivel);
     const u = setInterval(() => setTique((x) => x + 1), 30_000);
-    return () => { clearInterval(t); clearInterval(u); };
+    return () => { clearInterval(t); clearInterval(u); document.removeEventListener("visibilitychange", seVisivel); };
   }, [sessao, carregar]);
 
   if (sessao === "carregando") return <main className="flex min-h-screen items-center justify-center bg-[#F3F6F5] text-[#64748B]">Carregando…</main>;

@@ -7,8 +7,9 @@ import { useModulos } from "../hooks/useModulos";
 import Icone from "./a2/Icone";
 
 // Aviso ao vendedor: o cliente aceitou a proposta revisional e falta gerar o contrato.
-// Confere a cada minuto; o cartão abre a tela de Contratos já preenchida.
+// Confere a cada 5 minutos, só com a aba visível; o cartão abre a tela de Contratos já preenchida.
 type Aceita = { id: string; cliente_nome: string; numero: string; respondida_em: string; total: number };
+const INTERVALO = 5 * 60_000;
 const CHAVE = "wolf_aceitas_vistas";
 // Aparece no máximo uma vez por dia (pedido do usuário: não ficar abrindo toda hora).
 const CHAVE_DIA = "wolf_aceitas_dia";
@@ -29,26 +30,28 @@ export default function AvisoPropostaAceita() {
   useEffect(() => {
     if (!wsId || !carregado || !modulos.revisional || jaMostrouHoje(wsId)) return;
     let parar = false;
+    let ultima = 0;
     const conferir = async () => {
+      if (parar || document.visibilityState !== "visible" || Date.now() - ultima < INTERVALO - 1000) return;
+      ultima = Date.now();
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) return;
-        const r = await fetch(`/api/revisional/propostas?workspace=${encodeURIComponent(wsId)}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
+        const r = await fetch(`/api/revisional/propostas?workspace=${encodeURIComponent(wsId)}&aceitas=1`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
         if (!r.ok) return;
         const j = await r.json();
-        const semana = Date.now() - 7 * 86400_000;
         const ja = vistas();
-        const lista: Aceita[] = (j.propostas || [])
-          .filter((p: any) => p.status === "aceita" && !p.dados?.contrato_gerado && p.respondida_em && new Date(p.respondida_em).getTime() > semana && !ja.includes(p.id))
-          .map((p: any) => ({ id: p.id, cliente_nome: p.cliente_nome, numero: p.numero, respondida_em: p.respondida_em, total: Number(p.tipo === "imovel" ? p.resultado?.diferenca_total : p.resultado?.economia_total) || 0 }));
+        const lista: Aceita[] = ((j.aceitas || []) as Aceita[]).filter((p) => !ja.includes(p.id));
         if (parar || jaMostrouHoje(wsId)) return;
         if (lista.length) { try { localStorage.setItem(CHAVE_DIA + ":" + wsId, hoje()); } catch {} parar = true; clearInterval(t); }
         setPendentes(lista);
-      } catch { /* tenta de novo no próximo minuto */ }
+      } catch { /* tenta de novo na próxima conferência */ }
     };
-    const t = setInterval(() => conferir(), 60_000);
+    const t = setInterval(() => conferir(), INTERVALO);
+    const aoVoltar = () => { void conferir(); };
+    document.addEventListener("visibilitychange", aoVoltar);
     conferir();
-    return () => { parar = true; clearInterval(t); };
+    return () => { parar = true; clearInterval(t); document.removeEventListener("visibilitychange", aoVoltar); };
   }, [wsId, carregado, modulos.revisional]);
 
   if (!pendentes.length || pathname.startsWith("/crm/contratos")) return null;

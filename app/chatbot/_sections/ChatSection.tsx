@@ -479,7 +479,7 @@ export function ChatSection() {
     setPropsRev([]); setPosVendaRev(null);
     if (!temRev || !numeroRev) return;
     void carregarPropsRev(numeroRev);
-    const t = setInterval(() => { void carregarPropsRev(numeroRev); }, 30_000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") void carregarPropsRev(numeroRev); }, 30_000);
     return () => clearInterval(t);
   }, [temRev, numeroRev, wsId]); // eslint-disable-line react-hooks/exhaustive-deps
   const renovarPropostaRev = async (p: any) => {

@@ -5,6 +5,10 @@ import { supabase } from "../lib/supabase";
 import type { TesteCliente } from "../lib/teste-cliente";
 
 type Estado = { teste: TesteCliente | null; encerrado: boolean; carregando: boolean; erro: string | null; restante: number | null };
+// Uma volta à aba consulta de novo só depois de 1 min; com a aba aberta, a cada 10 min.
+// Com erro ou teste encerrado, tenta a cada minuto para liberar a tela assim que possível.
+const MINUTO = 60_000;
+const VALIDADE = 10 * MINUTO;
 const ContextoTeste = createContext<Estado>({ teste: null, encerrado: false, carregando: true, erro: null, restante: null });
 export const useAcessoTeste = () => useContext(ContextoTeste);
 export default function AcessoTeste({ children }: { children: React.ReactNode }) {
@@ -17,6 +21,8 @@ export default function AcessoTeste({ children }: { children: React.ReactNode })
     let sequencia = 0;
     let usuarioAtual: string | null = null;
     let timerFim: ReturnType<typeof setTimeout> | undefined;
+    let ultimaBoa = 0;
+    const venceu = (idade: number) => Date.now() - ultimaBoa >= idade;
     const atualizar = async () => {
       const pedido = ++sequencia;
       try {
@@ -35,29 +41,35 @@ export default function AcessoTeste({ children }: { children: React.ReactNode })
         clearTimeout(timerFim);
         const restante = data.teste.modo === "teste" && data.teste.termina_em ? Date.parse(data.teste.termina_em) - Date.parse(data.agora) : null;
         setEstado({ teste: data.teste, encerrado: data.encerrado, carregando: false, erro: null, restante });
+        ultimaBoa = data.encerrado ? 0 : Date.now();
         if (!data.encerrado && restante !== null && restante > 0) {
           timerFim = setTimeout(() => {
             if (restante > 2147483647) { void atualizar(); return; }
+            ultimaBoa = 0;
             setEstado(prev => ({ ...prev, encerrado: true, restante: 0 }));
           }, Math.min(restante, 2147483647));
         }
       } catch (error) {
-        if (ativo && pedido === sequencia) setEstado(prev => ({ ...prev, carregando: false, erro: error instanceof Error ? error.message : "Não foi possível verificar seu acesso." }));
+        if (ativo && pedido === sequencia) {
+          ultimaBoa = 0;
+          setEstado(prev => ({ ...prev, carregando: false, erro: error instanceof Error ? error.message : "Não foi possível verificar seu acesso." }));
+        }
       }
     };
     atualizarRef.current = () => { void atualizar(); };
     void atualizar();
-    const timer = setInterval(atualizar, 60000);
+    const timer = setInterval(() => { if (document.visibilityState === "visible" && venceu(VALIDADE)) void atualizar(); }, MINUTO);
     const { data: auth } = supabase.auth.onAuthStateChange((_event, session) => {
       if ((session?.user.id || null) !== usuarioAtual) {
         sequencia++;
+        ultimaBoa = 0;
         clearTimeout(timerFim);
         setEstado({ teste: null, encerrado: false, carregando: true, erro: null, restante: null });
       }
       // A consulta sai do callback de Auth para não bloquear a renovação da sessão.
-      setTimeout(() => { if (ativo) void atualizar(); }, 0);
+      setTimeout(() => { if (ativo && venceu(MINUTO)) void atualizar(); }, 0);
     });
-    const aoVoltar = () => { if (document.visibilityState === "visible") void atualizar(); };
+    const aoVoltar = () => { if (document.visibilityState === "visible" && venceu(MINUTO)) void atualizar(); };
     window.addEventListener("focus", aoVoltar);
     document.addEventListener("visibilitychange", aoVoltar);
     return () => { ativo = false; clearTimeout(timerFim); clearInterval(timer); auth.subscription.unsubscribe(); window.removeEventListener("focus", aoVoltar); document.removeEventListener("visibilitychange", aoVoltar); };

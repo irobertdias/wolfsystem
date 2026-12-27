@@ -29,6 +29,22 @@ export async function GET(request: NextRequest) {
         usuario: { email: acesso.email, nome: String(acesso.user.user_metadata?.nome || acesso.user.user_metadata?.full_name || "") },
       }, { headers: SEM_CACHE });
     }
+    // ?aceitas=1: só o que o aviso "Proposta aceita" mostra (última semana, sem contrato gerado).
+    // Resposta pequena de propósito: todas as telas abertas consultam isto de tempos em tempos.
+    if (request.nextUrl.searchParams.get("aceitas") === "1") {
+      let q = supabaseServer.from("revisional_propostas")
+        .select("id,numero,tipo,cliente_nome,resultado,dados,respondida_em")
+        .eq("workspace_id", acesso.workspaceId).eq("status", "aceita")
+        .gt("respondida_em", new Date(Date.now() - 7 * 86400_000).toISOString());
+      if (!veTodas(acesso)) q = q.eq("consultor_email", acesso.email);
+      const { data: linhas, error: erroAceitas } = await q.order("created_at", { ascending: false }).limit(300);
+      if (erroAceitas) throw erroAceitas;
+      const aceitas = (linhas || []).filter((p) => !p.dados?.contrato_gerado).map((p) => ({
+        id: p.id, cliente_nome: p.cliente_nome, numero: p.numero, respondida_em: p.respondida_em,
+        total: Number(p.tipo === "imovel" ? p.resultado?.diferenca_total : p.resultado?.economia_total) || 0,
+      }));
+      return NextResponse.json({ success: true, aceitas }, { headers: SEM_CACHE });
+    }
     // ?pagina=N (tela de propostas): 100 por página, busca feita no banco e contagem por status de todas.
     // Sem ?pagina, continua devolvendo as 300 mais recentes (outras telas usam assim).
     const sp = request.nextUrl.searchParams;
