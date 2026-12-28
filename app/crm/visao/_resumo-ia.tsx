@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import type { ResumoIA } from "../../lib/resumo-ia";
+import { percentuaisIA, type ResumoIA } from "../../lib/resumo-ia";
 
 type Atalho = "hoje" | "7dias" | "mes" | "tudo";
 type Periodo = { atalho: Atalho | null; de: string; ate: string };
@@ -58,6 +58,7 @@ export default function ResumoIACard({ wsId }: { wsId: string }) {
 
   const atual = resposta?.pedido === pedido ? resposta : null;
   const r = atual?.resumo;
+  const p = r && percentuaisIA(r);
   const mudarData = (campo: "de" | "ate", valor: string) => setPeriodo((p) => {
     const novo = { ...p, [campo]: valor, atalho: null };
     if (novo.de && novo.ate && novo.de > novo.ate) return { ...novo, de: valor, ate: valor };
@@ -100,6 +101,11 @@ export default function ResumoIACard({ wsId }: { wsId: string }) {
             <Numero nome="Transferidos pra humano" valor={r?.humano} cor="#2563eb" nota={r && `${parte(r.humano, r.leads)} dos leads`} />
             <Numero nome="Outros" valor={r?.outros} cor="#94A3B8" nota="com a IA ou encerrados" />
           </div>
+          <div style={{ ...grade, marginTop: 12 }}>
+            <Numero nome="Conversão em venda" valor={p?.conversao} cor="#059669" nota="leads que viraram venda" destaque />
+            <Numero nome="Conversão em contrato" valor={p?.contratoGerado} cor="#059669" nota="contrato gerado sobre os leads" destaque />
+            <Numero nome="Sem viabilidade" valor={p?.semViabilidade} cor="#dc2626" nota={p && `${num(p.totalSemViabilidade)}, na conversa e no BKO`} destaque />
+          </div>
           <h3 style={{ color: "#0F172A", fontSize: 14, fontWeight: 800, margin: "20px 0 10px" }}>
             Do que virou venda{r ? ` (${num(r.pedidos.total)} ${r.pedidos.total === 1 ? "pedido" : "pedidos"})` : ""}
           </h3>
@@ -120,14 +126,14 @@ export default function ResumoIACard({ wsId }: { wsId: string }) {
 const grade: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))", gap: 12 };
 const campoData: React.CSSProperties = { border: "1px solid #E2E8F0", borderRadius: 10, padding: "7px 9px", fontSize: 13, color: "#0F172A", background: "#FFFFFF", fontFamily: "inherit" };
 
-function Numero({ nome, valor, cor, nota }: { nome: string; valor?: number; cor: string; nota?: string }) {
+function Numero({ nome, valor, cor, nota, destaque }: { nome: string; valor?: number | string; cor: string; nota?: string; destaque?: boolean }) {
   return (
-    <div style={{ background: "#F7FAF9", borderRadius: 14, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 6 }}>
+    <div style={{ background: destaque ? "var(--w-50)" : "#F7FAF9", borderRadius: 14, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ width: 8, height: 8, borderRadius: "50%", background: cor, flexShrink: 0 }} />
         <span style={{ color: "#64748B", fontSize: 12.5, fontWeight: 600 }}>{nome}</span>
       </div>
-      <span style={{ color: valor === undefined ? "#CBD5E1" : "#0F172A", fontSize: 24, fontWeight: 800, letterSpacing: "-.02em" }}>{valor === undefined ? "..." : num(valor)}</span>
+      <span style={{ color: valor === undefined ? "#CBD5E1" : "#0F172A", fontSize: 24, fontWeight: 800, letterSpacing: "-.02em" }}>{valor === undefined ? "..." : typeof valor === "number" ? num(valor) : valor}</span>
       <span style={{ color: "#94A3B8", fontSize: 12, fontWeight: 500, minHeight: 16 }}>{nota || ""}</span>
     </div>
   );

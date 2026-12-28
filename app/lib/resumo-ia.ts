@@ -54,6 +54,13 @@ function semRepetidos(pedidos: PedidoResumo[]) {
   return [...porCliente.values()];
 }
 
+/** Percentuais sobre o total de leads. Sem viabilidade soma o visto na conversa e o recusado depois pelo BKO. */
+export function percentuaisIA(r: ResumoIA) {
+  const semViabilidade = r.semDisponibilidade + r.pedidos.semDisponibilidade;
+  const pct = (v: number) => `${(r.leads ? (v / r.leads) * 100 : 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
+  return { conversao: pct(r.vendas), contratoGerado: pct(r.pedidos.gerado), semViabilidade: pct(semViabilidade), totalSemViabilidade: semViabilidade };
+}
+
 export function calcularResumoIA(config: ConfigResumoIA, atendimentos: AtendimentoResumo[], semDisponibilidade: Set<number>, pedidos: PedidoResumo[]): ResumoIA {
   const clientes = new Map<string, { humano: boolean; semDisp: boolean }>();
   for (const a of atendimentos) {
