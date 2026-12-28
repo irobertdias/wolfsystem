@@ -10,6 +10,8 @@ import { veTodasPropostas, veTodosAtendimentos, propostaDoUsuario, propostaDeCli
 import { useNumerosAtendidos } from "../../hooks/useNumerosAtendidos";
 import { useRouter } from "next/navigation";
 import Icone from "../../components/a2/Icone";
+import { temResumoIA } from "../../lib/resumo-ia";
+import ResumoIACard from "./_resumo-ia";
 
 type Proposta = {
   workspace_id?: string | null;
@@ -736,6 +738,8 @@ export default function VisaoGeralPage() {
               ? { icone: "relogio", label: "Aguardando resposta", valor: num(aguardandoTotal), pill: esperandoMuito ? `${esperandoMuito} há mais de 10 min` : "ninguém esperando muito", tom: esperandoMuito ? "laranja" : "verde", alerta: true }
               : { icone: "relogio", label: "Em andamento", valor: num(vendas.emAndamento), pill: "propostas abertas", tom: "laranja", alerta: true },
           ]} />
+
+          {temResumoIA(wsId) && veTodasProps && veTodosAtend && <ResumoIACard wsId={wsId} />}
 
           <div className="a2-visao-grade">
             {temVendas
